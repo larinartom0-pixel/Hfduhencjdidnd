@@ -15,7 +15,7 @@ data class GitHubUser(
 
 @JsonClass(generateAdapter = true)
 data class GitHubOwner(
-    val login: String,
+    val login: String = "",
     @Json(name = "avatar_url") val avatarUrl: String? = null
 )
 
@@ -114,9 +114,17 @@ data class UpsertFileRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class UpsertCommitInfo(
+    val sha: String = "",
+    val message: String = "",
+    val author: GitHubCommitAuthor? = null,
+    @Json(name = "html_url") val htmlUrl: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class UpsertFileResponse(
     val content: GitHubContentItem? = null,
-    val commit: GitHubCommitEntry? = null
+    val commit: UpsertCommitInfo? = null
 )
 
 @JsonClass(generateAdapter = true)

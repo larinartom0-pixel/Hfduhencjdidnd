@@ -528,11 +528,16 @@ fun NewFileDialog(
                 OutlinedTextField(
                     value = fileName,
                     onValueChange = { fileName = it },
-                    placeholder = { Text("напр. notes.md або src/App.kt") },
+                    placeholder = { Text("напр. notes.md або Music/info.txt") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("new_file_name_input")
+                )
+                Text(
+                    text = "Щоб створити нову папку, введіть її назву через «/» (напр. Music/ або Music/readme.md).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },

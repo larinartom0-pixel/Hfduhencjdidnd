@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -625,10 +626,12 @@ private fun CodeEditorSurface(
         val fieldModifier = if (wordWrap) {
             Modifier
                 .weight(1f)
+                .defaultMinSize(minHeight = 480.dp)
                 .padding(horizontal = 12.dp)
         } else {
             Modifier
                 .weight(1f)
+                .defaultMinSize(minHeight = 480.dp)
                 .horizontalScroll(horizontalScroll)
                 .padding(horizontal = 12.dp)
         }
@@ -644,6 +647,22 @@ private fun CodeEditorSurface(
                 color = MaterialTheme.colorScheme.onBackground
             ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            decorationBox = { innerTextField ->
+                Box(modifier = Modifier.defaultMinSize(minHeight = 480.dp)) {
+                    if (value.text.isEmpty() && !readOnly) {
+                        Text(
+                            text = "Почніть вводити код або текст...",
+                            style = TextStyle(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = fontSp.sp,
+                                lineHeight = lineHeightSp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            )
+                        )
+                    }
+                    innerTextField()
+                }
+            },
             modifier = fieldModifier.testTag("code_editor_text_field")
         )
     }

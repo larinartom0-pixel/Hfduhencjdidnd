@@ -619,11 +619,13 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openNewFileInEditor(fileNameOrRelativePath: String, onReady: () -> Unit) {
-        val cleanInput = fileNameOrRelativePath.trim().trim('/')
-        if (cleanInput.isEmpty()) {
+        val raw = fileNameOrRelativePath.trim().trimStart('/')
+        if (raw.isEmpty()) {
             showError("Вкажіть назву файлу")
             return
         }
+        val normalizedInput = if (raw.endsWith("/")) "${raw}.gitkeep" else raw
+        val cleanInput = normalizedInput.trim('/')
         val baseDir = _uiState.value.currentPath.trim('/')
         val fullPath = if (baseDir.isEmpty()) cleanInput else "$baseDir/$cleanInput"
         val justName = fullPath.substringAfterLast('/')
