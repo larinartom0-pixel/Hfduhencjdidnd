@@ -39,8 +39,8 @@ jobs:
             printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_OUT"
             STORE_PASS="$SECRET_STORE_PASSWORD"
             KEY_PASS="$SECRET_KEY_PASSWORD"
-          else
-            echo "No release secrets configured; signing APK with consistent project test key from debug.keystore.base64."
+          elif [ -f debug.keystore ]; then
+            echo "No release secrets configured; deriving test release keystore from debug.keystore."
             EPHEMERAL_PASS="$(openssl rand -hex 16)"
             keytool -importkeystore \
               -srckeystore debug.keystore \
@@ -53,6 +53,22 @@ jobs:
               -deststorepass "$EPHEMERAL_PASS" \
               -destalias upload \
               -destkeypass "$EPHEMERAL_PASS" \
+              -noprompt
+            STORE_PASS="$EPHEMERAL_PASS"
+            KEY_PASS="$EPHEMERAL_PASS"
+          else
+            echo "No keystore found in repo; generating CI signing keystore."
+            EPHEMERAL_PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_OUT" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias upload \
+              -storepass "$EPHEMERAL_PASS" \
+              -keypass "$EPHEMERAL_PASS" \
+              -dname "CN=GitForge, OU=Android, O=GitForge, L=Kyiv, C=UA" \
               -noprompt
             STORE_PASS="$EPHEMERAL_PASS"
             KEY_PASS="$EPHEMERAL_PASS"
