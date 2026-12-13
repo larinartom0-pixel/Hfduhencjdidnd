@@ -1,0 +1,79 @@
+name: Build Signed APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare APK signing keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          fi
+
+          KEYSTORE_OUT="${{ runner.temp }}/my-upload-key.jks"
+          if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "Using repository release signing secrets."
+            printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_OUT"
+            STORE_PASS="$SECRET_STORE_PASSWORD"
+            KEY_PASS="$SECRET_KEY_PASSWORD"
+          else
+            echo "No release secrets configured; signing APK with consistent project test key from debug.keystore.base64."
+            EPHEMERAL_PASS="$(openssl rand -hex 16)"
+            keytool -importkeystore \
+              -srckeystore debug.keystore \
+              -srcstoretype PKCS12 \
+              -srcstorepass android \
+              -srcalias androiddebugkey \
+              -srckeypass android \
+              -destkeystore "$KEYSTORE_OUT" \
+              -deststoretype PKCS12 \
+              -deststorepass "$EPHEMERAL_PASS" \
+              -destalias upload \
+              -destkeypass "$EPHEMERAL_PASS" \
+              -noprompt
+            STORE_PASS="$EPHEMERAL_PASS"
+            KEY_PASS="$EPHEMERAL_PASS"
+          fi
+
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
+          echo "KEYSTORE_PATH=$KEYSTORE_OUT" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build signed APK only (no AAB bundle)
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitForge-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30

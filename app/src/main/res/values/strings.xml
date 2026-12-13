@@ -1,0 +1,74 @@
+<resources>
+    <string name="app_name">GitForge</string>
+
+    <!-- Connect / Auth -->
+    <string name="connect_title">Керуйте GitHub зі смартфона</string>
+    <string name="connect_subtitle">Миттєво редагуйте файли, перемикайте гілки, завантажуйте документи та робіть коміти без зайвих рухів.</string>
+    <string name="connect_token_label">GitHub Personal Access Token</string>
+    <string name="connect_token_hint">ghp_... або github_pat_...</string>
+    <string name="connect_button">Підключити GitHub</string>
+    <string name="connect_create_token">Створити токен на GitHub</string>
+    <string name="connect_public_section">Або відкрийте публічний репозиторій</string>
+    <string name="connect_public_hint">owner/repository (напр. torvalds/linux)</string>
+    <string name="connect_open_public">Відкрити без токена</string>
+    <string name="connect_token_helper">Токен зберігається локально на вашому пристрої та передається напряму в GitHub REST API.</string>
+
+    <!-- Repositories List -->
+    <string name="repos_title">Репозиторії</string>
+    <string name="repos_search_hint">Пошук репозиторіїв...</string>
+    <string name="repos_filter_all">Усі</string>
+    <string name="repos_filter_private">Приватні</string>
+    <string name="repos_filter_public">Публічні</string>
+    <string name="repos_new_repo">Новий репо</string>
+    <string name="repos_open_slug">Відкрити по URL</string>
+    <string name="repos_empty_title">Репозиторії не знайдено</string>
+    <string name="repos_empty_subtitle">Створіть новий репозиторій або перевірте пошуковий запит.</string>
+    <string name="repos_logout">Вийти</string>
+    <string name="repos_add_token">Додати токен</string>
+
+    <!-- Create Repo Dialog -->
+    <string name="create_repo_title">Новий репозиторій</string>
+    <string name="create_repo_name">Назва репозиторію</string>
+    <string name="create_repo_desc">Опис (необов\'язково)</string>
+    <string name="create_repo_private">Приватний репозиторій</string>
+    <string name="create_repo_init_readme">Додати README.md</string>
+    <string name="create_repo_submit">Створити</string>
+
+    <!-- Workspace -->
+    <string name="workspace_upload">Завантажити</string>
+    <string name="workspace_new_file">Новий файл</string>
+    <string name="workspace_commits">Коміти</string>
+    <string name="workspace_branches">Гілки</string>
+    <string name="workspace_root">корінь</string>
+    <string name="workspace_empty_dir">Папка порожня</string>
+    <string name="workspace_empty_dir_hint">Натисніть «Завантажити» або «Новий файл», щоб додати файли в цю папку.</string>
+    <string name="workspace_read_only_banner">Режим читання: додайте токен, щоб редагувати й завантажувати файли.</string>
+
+    <!-- Upload Sheet -->
+    <string name="upload_title">Завантаження файлів</string>
+    <string name="upload_target_dir">Папка призначення: %1$s</string>
+    <string name="upload_pick_files">Обрати файли з пристрою</string>
+    <string name="upload_commit_msg">Повідомлення коміту</string>
+    <string name="upload_start">Завантажити та закомітити</string>
+    <string name="upload_uploading">Завантаження %1$d з %2$d...</string>
+    <string name="upload_selected_count">Обрано файлів: %1$d</string>
+
+    <!-- Editor -->
+    <string name="editor_commit_push">Коміт і Push</string>
+    <string name="editor_saved">Збережено на GitHub</string>
+    <string name="editor_unsaved">Є незбережені зміни</string>
+    <string name="editor_find_hint">Знайти в файлі...</string>
+    <string name="editor_replace_hint">Замінити на...</string>
+    <string name="editor_delete_title">Видалити файл?</string>
+    <string name="editor_delete_body">Файл %1$s буде видалено з гілки %2$s новим комітом.</string>
+    <string name="editor_delete_confirm">Видалити</string>
+    <string name="editor_binary_notice">Цей файл є бінарним або завеликим для текстового редактора.</string>
+
+    <!-- Common -->
+    <string name="action_cancel">Скасувати</string>
+    <string name="action_save">Зберегти</string>
+    <string name="action_refresh">Оновити</string>
+    <string name="action_back">Назад</string>
+    <string name="action_close">Закрити</string>
+    <string name="action_copy">Копіювати</string>
+</resources>
