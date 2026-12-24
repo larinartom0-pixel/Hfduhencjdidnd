@@ -4,8 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import com.example.data.remote.CreateBlobRequest
+import com.example.data.remote.CreateGitCommitRequest
 import com.example.data.remote.CreateRefRequest
 import com.example.data.remote.CreateRepoRequest
+import com.example.data.remote.CreateTreeRequest
 import com.example.data.remote.DeleteFileRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.remote.GitHubBranch
@@ -14,6 +17,8 @@ import com.example.data.remote.GitHubContentItem
 import com.example.data.remote.GitHubErrorBody
 import com.example.data.remote.GitHubRepo
 import com.example.data.remote.GitHubUser
+import com.example.data.remote.GitTreeEntryRequest
+import com.example.data.remote.UpdateRefRequest
 import com.example.data.remote.UpdateRepoRequest
 import com.example.data.remote.UpsertFileRequest
 import com.example.data.remote.UpsertFileResponse
@@ -25,13 +30,13 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-data class PickedUploadFile(
-    val uri: Uri,
-    val fileName: String,
-    val sizeBytes: Long
+data class BatchUploadItem(
+    val targetPath: String,
+    val bytesProvider: suspend () -> ByteArray
 )
 
 class GitHubRepository {
@@ -232,6 +237,113 @@ class GitHubRepository {
         )
     }
 
+    /**
+     * Uploads multiple files with nested directory paths in a single atomic Git commit.
+     * Falls back to sequential Contents API PUT requests when the repository is empty.
+     */
+    suspend fun uploadBatchAtomically(
+        owner: String,
+        repo: String,
+        branch: String,
+        items: List<BatchUploadItem>,
+        commitMessage: String,
+        onProgress: (current: Int, total: Int, currentPath: String) -> Unit
+    ): Result<Int> = safeCall {
+        if (items.isEmpty()) return@safeCall 0
+        val encodedBranch = encodeGitHubPath(branch.removePrefix("refs/heads/"))
+        val cleanCommitMessage = commitMessage.trim().ifEmpty { "Upload ${items.size} files via GitForge" }
+
+        // Check if branch exists yet (empty repo returns 404 or 409)
+        val refResult = try {
+            api.getBranchRef(owner, repo, encodedBranch)
+        } catch (e: HttpException) {
+            if (e.code() == 404 || e.code() == 409) {
+                null
+            } else {
+                throw e
+            }
+        }
+
+        if (refResult == null) {
+            // Empty repository fallback: upload sequentially via Contents API
+            var uploadedCount = 0
+            items.forEachIndexed { index, item ->
+                val cleanPath = item.targetPath.trim('/')
+                onProgress(index + 1, items.size, cleanPath)
+                val bytes = item.bytesProvider()
+                val existingSha = runCatching {
+                    api.getFileContent(owner, repo, encodeGitHubPath(cleanPath), branch).sha
+                }.getOrNull()
+                val encodedBytes = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                api.upsertFile(
+                    owner = owner,
+                    repo = repo,
+                    path = encodeGitHubPath(cleanPath),
+                    request = UpsertFileRequest(
+                        message = cleanCommitMessage,
+                        content = encodedBytes,
+                        sha = existingSha,
+                        branch = branch
+                    )
+                )
+                uploadedCount++
+            }
+            return@safeCall uploadedCount
+        }
+
+        val headCommitSha = refResult.gitObject.sha
+        val baseTreeSha = api.getGitCommit(owner, repo, headCommitSha).tree.sha
+
+        val treeEntries = mutableListOf<GitTreeEntryRequest>()
+        items.forEachIndexed { index, item ->
+            val cleanPath = item.targetPath.trim('/')
+            onProgress(index + 1, items.size, cleanPath)
+            val bytes = item.bytesProvider()
+            val encodedBytes = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val blob = api.createBlob(
+                owner = owner,
+                repo = repo,
+                request = CreateBlobRequest(content = encodedBytes, encoding = "base64")
+            )
+            treeEntries.add(
+                GitTreeEntryRequest(
+                    path = cleanPath,
+                    mode = "100644",
+                    type = "blob",
+                    sha = blob.sha
+                )
+            )
+        }
+
+        val newTree = api.createTree(
+            owner = owner,
+            repo = repo,
+            request = CreateTreeRequest(
+                baseTree = baseTreeSha,
+                tree = treeEntries
+            )
+        )
+
+        val newCommit = api.createGitCommit(
+            owner = owner,
+            repo = repo,
+            request = CreateGitCommitRequest(
+                message = cleanCommitMessage,
+                tree = newTree.sha,
+                parents = listOf(headCommitSha)
+            )
+        )
+
+        api.updateBranchRef(
+            owner = owner,
+            repo = repo,
+            branch = encodedBranch,
+            request = UpdateRefRequest(sha = newCommit.sha, force = false)
+        )
+
+        items.size
+    }
+
     suspend fun deleteFile(
         owner: String,
         repo: String,
@@ -284,13 +396,25 @@ class GitHubRepository {
                     }
                 }
             }
-            PickedUploadFile(uri = uri, fileName = displayName, sizeBytes = size)
+            PickedUploadFile(
+                id = uri.toString(),
+                uri = uri,
+                fileName = displayName,
+                rawRelativePath = displayName,
+                sizeBytes = size,
+                sourceType = UploadSourceType.FILES
+            )
         }
 
-    suspend fun readUriBytes(context: Context, uri: Uri): ByteArray =
+    suspend fun readPickedFileBytes(context: Context, file: PickedUploadFile): ByteArray =
         withContext(Dispatchers.IO) {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("Не вдалося прочитати вибраний файл")
+            val tempPath = file.localTempPath
+            if (tempPath != null) {
+                File(tempPath).readBytes()
+            } else {
+                context.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Не вдалося прочитати файл ${file.fileName}")
+            }
         }
 
     private fun encodeGitHubPath(path: String): String {

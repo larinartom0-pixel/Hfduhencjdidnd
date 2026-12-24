@@ -144,3 +144,60 @@ data class CreateRefRequest(
 data class GitHubErrorBody(
     val message: String? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class GitObjectSha(
+    val sha: String = "",
+    val type: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class GitRefResponse(
+    val ref: String = "",
+    @Json(name = "object") val gitObject: GitObjectSha = GitObjectSha()
+)
+
+@JsonClass(generateAdapter = true)
+data class GitCommitObjectResponse(
+    val sha: String = "",
+    val tree: GitObjectSha = GitObjectSha()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateBlobRequest(
+    val content: String,
+    val encoding: String = "base64"
+)
+
+@JsonClass(generateAdapter = true)
+data class GitShaResponse(
+    val sha: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class GitTreeEntryRequest(
+    val path: String,
+    val mode: String = "100644",
+    val type: String = "blob",
+    val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateTreeRequest(
+    @Json(name = "base_tree") val baseTree: String,
+    val tree: List<GitTreeEntryRequest>
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateGitCommitRequest(
+    val message: String,
+    val tree: String,
+    val parents: List<String>
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateRefRequest(
+    val sha: String,
+    val force: Boolean = false
+)
+

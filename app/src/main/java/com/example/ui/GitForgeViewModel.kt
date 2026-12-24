@@ -10,8 +10,10 @@ import com.example.data.remote.GitHubCommitEntry
 import com.example.data.remote.GitHubContentItem
 import com.example.data.remote.GitHubRepo
 import com.example.data.remote.GitHubUser
+import com.example.data.repository.BatchUploadItem
 import com.example.data.repository.GitHubRepository
 import com.example.data.repository.PickedUploadFile
+import com.example.data.repository.UploadArchiveHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,11 +76,15 @@ data class GitForgeUiState(
     val commits: List<GitHubCommitEntry> = emptyList(),
     val isLoadingCommits: Boolean = false,
 
-    // Multi-file Upload
+    // Multi-file / Folder / ZIP Upload
     val uploadQueue: List<PickedUploadFile> = emptyList(),
+    val isScanningUpload: Boolean = false,
+    val includeUploadRootFolder: Boolean = true,
+    val uploadSkippedCount: Int = 0,
     val isUploading: Boolean = false,
     val uploadProgressIndex: Int = 0,
     val uploadTotal: Int = 0,
+    val uploadCurrentFileName: String = "",
 
     // Editor
     val editorState: EditorFileState? = null,
@@ -481,83 +487,213 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
         if (uris.isEmpty()) return
         val context = getApplication<Application>().applicationContext
         viewModelScope.launch {
-            val picked = uris.map { uri -> repository.readUriMetadata(context, uri) }
+            _uiState.update { it.copy(isScanningUpload = true) }
+            val picked = uris.mapNotNull { uri ->
+                runCatching { repository.readUriMetadata(context, uri) }.getOrNull()
+            }
             _uiState.update { state ->
-                val existingUris = state.uploadQueue.map { it.uri }.toSet()
-                val merged = state.uploadQueue + picked.filter { it.uri !in existingUris }
-                state.copy(uploadQueue = merged)
+                val existingIds = state.uploadQueue.map { it.id }.toSet()
+                val merged = (state.uploadQueue + picked.filter { it.id !in existingIds })
+                    .take(UploadArchiveHelper.MAX_BATCH_FILES)
+                state.copy(
+                    isScanningUpload = false,
+                    uploadQueue = merged
+                )
             }
         }
     }
 
-    fun removeFileFromUploadQueue(uri: Uri) {
+    fun addPickedFolderToQueue(treeUri: Uri) {
+        val context = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningUpload = true, errorMessage = null) }
+            runCatching {
+                UploadArchiveHelper.scanDocumentTree(context, treeUri)
+            }.onSuccess { result ->
+                if (result.files.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isScanningUpload = false,
+                            errorMessage = "У вибраній папці немає доступних файлів"
+                        )
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val existingIds = state.uploadQueue.map { it.id }.toSet()
+                        val merged = (state.uploadQueue + result.files.filter { it.id !in existingIds })
+                            .take(UploadArchiveHelper.MAX_BATCH_FILES)
+                        state.copy(
+                            isScanningUpload = false,
+                            uploadQueue = merged,
+                            uploadSkippedCount = state.uploadSkippedCount + result.skippedCount,
+                            snackbarMessage = "Додано файлів із папки: ${result.files.size}" +
+                                if (result.skippedCount > 0) " (пропущено: ${result.skippedCount})" else ""
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isScanningUpload = false,
+                        errorMessage = err.message ?: "Не вдалося прочитати папку"
+                    )
+                }
+            }
+        }
+    }
+
+    fun addPickedZipToQueue(zipUri: Uri) {
+        val context = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningUpload = true, errorMessage = null) }
+            runCatching {
+                UploadArchiveHelper.extractZipToQueue(context, zipUri)
+            }.onSuccess { result ->
+                if (result.files.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isScanningUpload = false,
+                            errorMessage = "У ZIP-архіві не знайдено файлів для завантаження"
+                        )
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val merged = (state.uploadQueue + result.files)
+                            .take(UploadArchiveHelper.MAX_BATCH_FILES)
+                        state.copy(
+                            isScanningUpload = false,
+                            uploadQueue = merged,
+                            uploadSkippedCount = state.uploadSkippedCount + result.skippedCount,
+                            snackbarMessage = "Розпаковано файлів із ZIP: ${result.files.size}" +
+                                if (result.skippedCount > 0) " (пропущено: ${result.skippedCount})" else ""
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isScanningUpload = false,
+                        errorMessage = err.message ?: "Не вдалося розпакувати ZIP-архів"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setIncludeUploadRootFolder(include: Boolean) {
+        _uiState.update { it.copy(includeUploadRootFolder = include) }
+    }
+
+    fun removeFileFromUploadQueue(fileId: String) {
+        val removed = _uiState.value.uploadQueue.filter { it.id == fileId }
+        if (removed.isNotEmpty()) {
+            UploadArchiveHelper.cleanupTempFiles(removed)
+        }
         _uiState.update { state ->
-            state.copy(uploadQueue = state.uploadQueue.filterNot { it.uri == uri })
+            val nextQueue = state.uploadQueue.filterNot { it.id == fileId }
+            state.copy(
+                uploadQueue = nextQueue,
+                uploadSkippedCount = if (nextQueue.isEmpty()) 0 else state.uploadSkippedCount
+            )
         }
     }
 
     fun clearUploadQueue() {
-        _uiState.update { it.copy(uploadQueue = emptyList()) }
+        val currentQueue = _uiState.value.uploadQueue
+        if (currentQueue.isNotEmpty()) {
+            UploadArchiveHelper.cleanupTempFiles(currentQueue)
+        }
+        _uiState.update {
+            it.copy(
+                uploadQueue = emptyList(),
+                uploadSkippedCount = 0,
+                uploadCurrentFileName = ""
+            )
+        }
     }
 
     fun uploadQueuedFiles(commitMessage: String, onAllUploaded: () -> Unit) {
         val repo = _uiState.value.activeRepo ?: return
         val queue = _uiState.value.uploadQueue
         if (queue.isEmpty()) {
-            showError("Оберіть хоча б один файл для завантаження")
+            showError("Оберіть файли, папку або ZIP-архів для завантаження")
             return
         }
         val context = getApplication<Application>().applicationContext
         val baseDir = _uiState.value.currentPath.trim('/')
         val branch = _uiState.value.currentBranch
+        val includeRoot = _uiState.value.includeUploadRootFolder
+        val canStripRoot = UploadArchiveHelper.hasSharedRootFolder(queue)
+
+        // Deduplicate by resolved target path (last entry wins)
+        val batchByPath = linkedMapOf<String, BatchUploadItem>()
+        queue.forEach { file ->
+            val relative = UploadArchiveHelper.resolveRelativePath(file, includeRoot, canStripRoot)
+            val targetPath = if (baseDir.isEmpty()) relative else "$baseDir/$relative"
+            batchByPath[targetPath] = BatchUploadItem(
+                targetPath = targetPath,
+                bytesProvider = { repository.readPickedFileBytes(context, file) }
+            )
+        }
+        val batchItems = batchByPath.values.toList()
 
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isUploading = true,
                     uploadProgressIndex = 0,
-                    uploadTotal = queue.size
+                    uploadTotal = batchItems.size,
+                    uploadCurrentFileName = ""
                 )
             }
-            var successCount = 0
-            var lastError: String? = null
 
-            queue.forEachIndexed { index, file ->
-                _uiState.update { it.copy(uploadProgressIndex = index + 1) }
-                val targetPath = if (baseDir.isEmpty()) file.fileName else "$baseDir/${file.fileName}"
-                val bytesResult = runCatching { repository.readUriBytes(context, file.uri) }
-                bytesResult.onSuccess { bytes ->
-                    val message = commitMessage.trim().ifEmpty { "Upload ${file.fileName}" }
-                    repository.uploadBinaryFile(
-                        owner = repo.owner.login,
-                        repo = repo.name,
-                        targetPath = targetPath,
-                        branch = branch,
-                        bytes = bytes,
-                        commitMessage = message
-                    ).onSuccess {
-                        successCount++
-                    }.onFailure { err ->
-                        lastError = err.message
+            val defaultMessage = if (batchItems.size == 1) {
+                "Upload ${batchItems.first().targetPath.substringAfterLast('/')}"
+            } else {
+                "Upload ${batchItems.size} files via GitForge"
+            }
+            val finalMessage = commitMessage.trim().ifEmpty { defaultMessage }
+
+            repository.uploadBatchAtomically(
+                owner = repo.owner.login,
+                repo = repo.name,
+                branch = branch,
+                items = batchItems,
+                commitMessage = finalMessage,
+                onProgress = { current, total, path ->
+                    _uiState.update {
+                        it.copy(
+                            uploadProgressIndex = current,
+                            uploadTotal = total,
+                            uploadCurrentFileName = path
+                        )
                     }
-                }.onFailure { err ->
-                    lastError = err.message
                 }
-            }
-
-            _uiState.update {
-                it.copy(
-                    isUploading = false,
-                    uploadProgressIndex = 0,
-                    uploadTotal = 0,
-                    uploadQueue = if (lastError == null) emptyList() else it.uploadQueue,
-                    snackbarMessage = if (successCount > 0) "Завантажено файлів: $successCount" else null,
-                    errorMessage = lastError
-                )
-            }
-            loadDirectoryInternal(repo.owner.login, repo.name, baseDir, branch)
-            if (lastError == null) {
+            ).onSuccess { count ->
+                UploadArchiveHelper.cleanupTempFiles(queue)
+                _uiState.update {
+                    it.copy(
+                        isUploading = false,
+                        uploadProgressIndex = 0,
+                        uploadTotal = 0,
+                        uploadCurrentFileName = "",
+                        uploadQueue = emptyList(),
+                        uploadSkippedCount = 0,
+                        snackbarMessage = "Закомічено файлів: $count"
+                    )
+                }
+                loadDirectoryInternal(repo.owner.login, repo.name, baseDir, branch)
                 onAllUploaded()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploading = false,
+                        uploadProgressIndex = 0,
+                        uploadTotal = 0,
+                        uploadCurrentFileName = "",
+                        errorMessage = err.message ?: "Помилка завантаження файлів"
+                    )
+                }
             }
         }
     }
@@ -794,6 +930,11 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
 
     fun showSnackbar(message: String) {
         _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        UploadArchiveHelper.cleanupTempFiles(_uiState.value.uploadQueue)
     }
 
     companion object {

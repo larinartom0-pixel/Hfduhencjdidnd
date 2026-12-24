@@ -99,4 +99,47 @@ interface GitHubApiService {
         @Query("sha") sha: String,
         @Query("per_page") perPage: Int = 30
     ): List<GitHubCommitEntry>
+
+    @GET("repos/{owner}/{repo}/git/ref/heads/{branch}")
+    suspend fun getBranchRef(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path(value = "branch", encoded = true) branch: String
+    ): GitRefResponse
+
+    @GET("repos/{owner}/{repo}/git/commits/{commitSha}")
+    suspend fun getGitCommit(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path("commitSha") commitSha: String
+    ): GitCommitObjectResponse
+
+    @POST("repos/{owner}/{repo}/git/blobs")
+    suspend fun createBlob(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Body request: CreateBlobRequest
+    ): GitShaResponse
+
+    @POST("repos/{owner}/{repo}/git/trees")
+    suspend fun createTree(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Body request: CreateTreeRequest
+    ): GitShaResponse
+
+    @POST("repos/{owner}/{repo}/git/commits")
+    suspend fun createGitCommit(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Body request: CreateGitCommitRequest
+    ): GitShaResponse
+
+    @PATCH("repos/{owner}/{repo}/git/refs/heads/{branch}")
+    suspend fun updateBranchRef(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path(value = "branch", encoded = true) branch: String,
+        @Body request: UpdateRefRequest
+    ): GitRefResponse
 }

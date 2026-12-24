@@ -47,11 +47,19 @@
     <!-- Upload Sheet -->
     <string name="upload_title">Завантаження файлів</string>
     <string name="upload_target_dir">Папка призначення: %1$s</string>
-    <string name="upload_pick_files">Обрати файли з пристрою</string>
+    <string name="upload_pick_files">Файли</string>
+    <string name="upload_pick_folder">Папка</string>
+    <string name="upload_pick_zip">ZIP-архів</string>
+    <string name="upload_scanning">Сканування та підготовка файлів...</string>
+    <string name="upload_include_root">Зберегти кореневу папку</string>
+    <string name="upload_include_root_hint">Вимкніть, щоб завантажити вміст папки напряму</string>
+    <string name="upload_clear_queue">Очистити</string>
     <string name="upload_commit_msg">Повідомлення коміту</string>
-    <string name="upload_start">Завантажити та закомітити</string>
+    <string name="upload_start">Завантажити одним комітом</string>
     <string name="upload_uploading">Завантаження %1$d з %2$d...</string>
     <string name="upload_selected_count">Обрано файлів: %1$d</string>
+    <string name="upload_selected_summary">Файлів: %1$d • Папок: %2$d</string>
+    <string name="upload_skipped_hint">Пропущено службових або завеликих файлів: %1$d</string>
 
     <!-- Editor -->
     <string name="editor_commit_push">Коміт і Push</string>

@@ -26,7 +26,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +49,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,7 +70,10 @@ import com.example.data.remote.GitHubBranch
 import com.example.data.remote.GitHubCommitEntry
 import com.example.data.remote.GitHubRepo
 import com.example.data.repository.PickedUploadFile
+import com.example.data.repository.UploadArchiveHelper
+import com.example.data.repository.UploadSourceType
 import com.example.ui.components.FileTypeBadgeIcon
+import com.example.ui.components.QuickActionTile
 import com.example.ui.components.TactileActionButton
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -209,18 +215,26 @@ fun UploadFilesSheet(
     targetPath: String,
     branch: String,
     uploadQueue: List<PickedUploadFile>,
+    isScanning: Boolean,
+    includeRootFolder: Boolean,
+    skippedCount: Int,
     isUploading: Boolean,
     uploadProgressIndex: Int,
     uploadTotal: Int,
+    currentUploadingPath: String,
     onFilesPicked: (List<Uri>) -> Unit,
-    onRemoveFile: (Uri) -> Unit,
+    onFolderPicked: (Uri) -> Unit,
+    onZipPicked: (Uri) -> Unit,
+    onToggleIncludeRootFolder: (Boolean) -> Unit,
+    onRemoveFile: (String) -> Unit,
+    onClearQueue: () -> Unit,
     onStartUpload: (commitMessage: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val gitColors = LocalGitForgeColors.current
     var commitMessage by rememberSaveable { mutableStateOf("Upload files via GitForge") }
 
-    // Zero-permission Storage Access Framework multiple document picker
+    // Zero-permission SAF pickers
     val multiFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -229,8 +243,37 @@ fun UploadFilesSheet(
         }
     }
 
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            onFolderPicked(treeUri)
+        }
+    }
+
+    val zipPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { zipUri ->
+        if (zipUri != null) {
+            onZipPicked(zipUri)
+        }
+    }
+
+    val canStripRoot = remember(uploadQueue) {
+        UploadArchiveHelper.hasSharedRootFolder(uploadQueue)
+    }
+
+    val folderCount = remember(uploadQueue, includeRootFolder, canStripRoot) {
+        uploadQueue.mapNotNull { file ->
+            val resolved = UploadArchiveHelper.resolveRelativePath(file, includeRootFolder, canStripRoot)
+            resolved.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }
+        }.toSet().size
+    }
+
+    val busy = isUploading || isScanning
+
     ModalBottomSheet(
-        onDismissRequest = { if (!isUploading) onDismiss() },
+        onDismissRequest = { if (!busy) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
@@ -266,44 +309,162 @@ fun UploadFilesSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            OutlinedButton(
-                onClick = { multiFilePicker.launch(arrayOf("*/*")) },
-                enabled = !isUploading,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("pick_files_button")
+            // 3 Tactile Picker Tiles: Files / Folder / ZIP
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.FileOpen,
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp)
+                QuickActionTile(
+                    label = stringResource(R.string.upload_pick_files),
+                    icon = Icons.Rounded.FileOpen,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    enabled = !busy,
+                    onClick = { multiFilePicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.weight(1f),
+                    testTag = "pick_files_button"
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.upload_pick_files),
-                    style = MaterialTheme.typography.labelLarge
+                QuickActionTile(
+                    label = stringResource(R.string.upload_pick_folder),
+                    icon = Icons.Rounded.DriveFolderUpload,
+                    accentColor = gitColors.folderBlue,
+                    enabled = !busy,
+                    onClick = { folderPicker.launch(null) },
+                    modifier = Modifier.weight(1f),
+                    testTag = "pick_folder_button"
                 )
+                QuickActionTile(
+                    label = stringResource(R.string.upload_pick_zip),
+                    icon = Icons.Rounded.FolderZip,
+                    accentColor = gitColors.branchAmber,
+                    enabled = !busy,
+                    onClick = {
+                        zipPicker.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/x-zip",
+                                "multipart/x-zip",
+                                "application/octet-stream"
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    testTag = "pick_zip_button"
+                )
+            }
+
+            if (isScanning) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.upload_scanning),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
             }
 
             if (uploadQueue.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    text = stringResource(R.string.upload_selected_count, uploadQueue.size),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(6.dp))
+
+                if (canStripRoot) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, gitColors.borderHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.upload_include_root),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = stringResource(R.string.upload_include_root_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = includeRootFolder,
+                                onCheckedChange = onToggleIncludeRootFolder,
+                                enabled = !busy,
+                                modifier = Modifier.testTag("include_root_folder_switch")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (folderCount > 0) {
+                            stringResource(R.string.upload_selected_summary, uploadQueue.size, folderCount)
+                        } else {
+                            stringResource(R.string.upload_selected_count, uploadQueue.size)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!busy) {
+                        TextButton(
+                            onClick = onClearQueue,
+                            modifier = Modifier.testTag("clear_upload_queue_button")
+                        ) {
+                            Text(stringResource(R.string.upload_clear_queue))
+                        }
+                    }
+                }
+
+                if (skippedCount > 0) {
+                    Text(
+                        text = stringResource(R.string.upload_skipped_hint, skippedCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = gitColors.branchAmber
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
 
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 200.dp)
+                        .heightIn(max = 210.dp)
                 ) {
-                    items(uploadQueue, key = { it.uri.toString() }) { file ->
+                    items(uploadQueue, key = { it.id }) { file ->
+                        val resolvedPath = UploadArchiveHelper.resolveRelativePath(
+                            file = file,
+                            includeRootFolder = includeRootFolder,
+                            canStripRoot = canStripRoot
+                        )
+                        val sourceLabel = when (file.sourceType) {
+                            UploadSourceType.FOLDER -> "Папка"
+                            UploadSourceType.ZIP -> "ZIP"
+                            UploadSourceType.FILES -> null
+                        }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -318,23 +479,27 @@ fun UploadFilesSheet(
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = file.fileName,
+                                        text = resolvedPath,
                                         fontFamily = JetBrainsMonoFamily,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (file.sizeBytes >= 0) {
+                                    val metaParts = buildList {
+                                        if (sourceLabel != null) add(sourceLabel)
+                                        if (file.sizeBytes >= 0) add(formatFileSize(file.sizeBytes))
+                                    }
+                                    if (metaParts.isNotEmpty()) {
                                         Text(
-                                            text = formatFileSize(file.sizeBytes),
+                                            text = metaParts.joinToString(" • "),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                if (!isUploading) {
+                                if (!busy) {
                                     IconButton(
-                                        onClick = { onRemoveFile(file.uri) },
+                                        onClick = { onRemoveFile(file.id) },
                                         modifier = Modifier.testTag("remove_upload_${file.fileName}")
                                     ) {
                                         Icon(
@@ -356,7 +521,7 @@ fun UploadFilesSheet(
                 onValueChange = { commitMessage = it },
                 label = { Text(stringResource(R.string.upload_commit_msg)) },
                 singleLine = true,
-                enabled = !isUploading,
+                enabled = !busy,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -370,9 +535,19 @@ fun UploadFilesSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = gitColors.commitGreen
                 )
+                if (currentUploadingPath.isNotEmpty()) {
+                    Text(
+                        text = currentUploadingPath,
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { uploadProgressIndex.toFloat() / uploadTotal.toFloat() },
+                    progress = { (uploadProgressIndex.toFloat() / uploadTotal.toFloat()).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -383,7 +558,7 @@ fun UploadFilesSheet(
                 text = stringResource(R.string.upload_start),
                 onClick = { onStartUpload(commitMessage) },
                 icon = Icons.Rounded.CloudUpload,
-                enabled = uploadQueue.isNotEmpty() && !isUploading,
+                enabled = uploadQueue.isNotEmpty() && !busy,
                 isLoading = isUploading,
                 containerColor = gitColors.commitGreen,
                 contentColor = Color.White,
