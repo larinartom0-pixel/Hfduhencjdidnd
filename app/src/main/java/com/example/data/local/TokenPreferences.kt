@@ -34,6 +34,11 @@ class TokenPreferences(private val context: Context) {
         private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
         private val KEY_EDITOR_FONT_SP = intPreferencesKey("editor_font_sp")
         private val KEY_WORD_WRAP = booleanPreferencesKey("word_wrap")
+        private val KEY_DRAFT_FOLDERS = stringSetPreferencesKey("draft_folders")
+
+        fun draftKey(repoFullName: String, branch: String, folderPath: String): String {
+            return "${repoFullName.trim()}::${branch.trim()}::${folderPath.trim('/')}"
+        }
     }
 
     val tokenFlow: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -55,6 +60,10 @@ class TokenPreferences(private val context: Context) {
 
     val wordWrapFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[KEY_WORD_WRAP] ?: false
+    }
+
+    val draftFoldersFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_DRAFT_FOLDERS] ?: emptySet()
     }
 
     suspend fun saveToken(token: String) {
@@ -97,6 +106,49 @@ class TokenPreferences(private val context: Context) {
     suspend fun setWordWrap(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[KEY_WORD_WRAP] = enabled
+        }
+    }
+
+    suspend fun addDraftFolder(repoFullName: String, branch: String, folderPath: String) {
+        val cleanPath = folderPath.trim('/')
+        if (cleanPath.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_DRAFT_FOLDERS]?.toMutableSet() ?: mutableSetOf()
+            current.add(draftKey(repoFullName, branch, cleanPath))
+            prefs[KEY_DRAFT_FOLDERS] = current
+        }
+    }
+
+    suspend fun removeDraftFolderAndChildren(repoFullName: String, branch: String, folderPath: String) {
+        val cleanPath = folderPath.trim('/')
+        val prefix = "${repoFullName.trim()}::${branch.trim()}::"
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_DRAFT_FOLDERS] ?: return@edit
+            val updated = current.filterNot { entry ->
+                if (!entry.startsWith(prefix)) return@filterNot false
+                val path = entry.removePrefix(prefix)
+                path == cleanPath || path.startsWith("$cleanPath/")
+            }.toSet()
+            prefs[KEY_DRAFT_FOLDERS] = updated
+        }
+    }
+
+    /**
+     * Automatically clears any local draft folders that now contain a real committed file on GitHub.
+     */
+    suspend fun clearDraftFoldersCoveredByFile(repoFullName: String, branch: String, committedFilePath: String) {
+        val cleanFile = committedFilePath.trim('/')
+        val prefix = "${repoFullName.trim()}::${branch.trim()}::"
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_DRAFT_FOLDERS] ?: return@edit
+            val updated = current.filterNot { entry ->
+                if (!entry.startsWith(prefix)) return@filterNot false
+                val draftPath = entry.removePrefix(prefix)
+                DraftFolderHelper.isDraftCoveredByFile(draftPath, cleanFile)
+            }.toSet()
+            if (updated.size != current.size) {
+                prefs[KEY_DRAFT_FOLDERS] = updated
+            }
         }
     }
 
@@ -158,3 +210,47 @@ class TokenPreferences(private val context: Context) {
         }
     }
 }
+
+object DraftFolderHelper {
+    /**
+     * Returns true if [committedFilePath] lives inside [draftFolderPath] (or equals it).
+     */
+    fun isDraftCoveredByFile(draftFolderPath: String, committedFilePath: String): Boolean {
+        val draft = draftFolderPath.trim('/')
+        val file = committedFilePath.trim('/')
+        if (draft.isEmpty() || file.isEmpty()) return false
+        return file == draft || file.startsWith("$draft/")
+    }
+
+    /**
+     * Computes immediate child draft folder names (and full relative paths) inside [currentPath]
+     * for the given [repoFullName] and [branch].
+     */
+    fun directChildDraftPaths(
+        allDraftEntries: Set<String>,
+        repoFullName: String,
+        branch: String,
+        currentPath: String
+    ): List<String> {
+        val prefix = "${repoFullName.trim()}::${branch.trim()}::"
+        val cleanCurrent = currentPath.trim('/')
+        val result = linkedSetOf<String>()
+
+        allDraftEntries.forEach { entry ->
+            if (!entry.startsWith(prefix)) return@forEach
+            val draftPath = entry.removePrefix(prefix).trim('/')
+            if (draftPath.isEmpty()) return@forEach
+
+            if (cleanCurrent.isEmpty()) {
+                val firstSeg = draftPath.substringBefore('/')
+                if (firstSeg.isNotEmpty()) result.add(firstSeg)
+            } else if (draftPath.startsWith("$cleanCurrent/")) {
+                val remainder = draftPath.removePrefix("$cleanCurrent/")
+                val nextSeg = remainder.substringBefore('/')
+                if (nextSeg.isNotEmpty()) result.add("$cleanCurrent/$nextSeg")
+            }
+        }
+        return result.sortedBy { it.lowercase() }
+    }
+}
+

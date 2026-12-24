@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderZip
@@ -738,8 +739,10 @@ fun RepoSettingsDialog(
     canEdit: Boolean,
     onDismiss: () -> Unit,
     onCopyUrl: () -> Unit,
+    onRequestDeleteRepo: () -> Unit,
     onSave: (description: String, isPrivate: Boolean) -> Unit
 ) {
+    val gitColors = LocalGitForgeColors.current
     val clipboard = LocalClipboardManager.current
     var desc by rememberSaveable(repo.id) { mutableStateOf(repo.description ?: "") }
     var isPrivate by rememberSaveable(repo.id) { mutableStateOf(repo.isPrivate) }
@@ -791,6 +794,35 @@ fun RepoSettingsDialog(
                         enabled = canEdit,
                         modifier = Modifier.testTag("repo_settings_private_switch")
                     )
+                }
+
+                if (canEdit) {
+                    HorizontalDivider(color = gitColors.borderHairline)
+                    Text(
+                        text = stringResource(R.string.repo_delete_danger_zone),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = gitColors.diffDelete
+                    )
+                    OutlinedButton(
+                        onClick = onRequestDeleteRepo,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, gitColors.diffDelete.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_delete_repo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteForever,
+                            contentDescription = null,
+                            tint = gitColors.diffDelete,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.repo_delete_button),
+                            color = gitColors.diffDelete
+                        )
+                    }
                 }
             }
         },

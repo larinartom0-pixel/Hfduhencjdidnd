@@ -6,7 +6,9 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import com.example.data.remote.CreateBlobRequest
 import com.example.data.remote.CreateGitCommitRequest
+import com.example.data.remote.CreateIssueRequest
 import com.example.data.remote.CreateRefRequest
+import com.example.data.remote.CreateReleaseRequest
 import com.example.data.remote.CreateRepoRequest
 import com.example.data.remote.CreateTreeRequest
 import com.example.data.remote.DeleteFileRequest
@@ -15,9 +17,12 @@ import com.example.data.remote.GitHubBranch
 import com.example.data.remote.GitHubCommitEntry
 import com.example.data.remote.GitHubContentItem
 import com.example.data.remote.GitHubErrorBody
+import com.example.data.remote.GitHubIssue
+import com.example.data.remote.GitHubRelease
 import com.example.data.remote.GitHubRepo
 import com.example.data.remote.GitHubUser
 import com.example.data.remote.GitTreeEntryRequest
+import com.example.data.remote.UpdateIssueRequest
 import com.example.data.remote.UpdateRefRequest
 import com.example.data.remote.UpdateRepoRequest
 import com.example.data.remote.UpsertFileRequest
@@ -25,8 +30,12 @@ import com.example.data.remote.UpsertFileResponse
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
+import org.json.JSONArray
+import org.json.JSONObject
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -129,6 +138,114 @@ class GitHubRepository {
                 isPrivate = isPrivate
             )
         )
+    }
+
+    suspend fun deleteRepository(owner: String, repo: String): Result<Unit> = safeCall {
+        val response = api.deleteRepo(owner, repo)
+        if (!response.isSuccessful) {
+            if (response.code() == 403) {
+                throw IllegalStateException("Потрібен дозвіл (scope) 'delete_repo' у вашому GitHub токені")
+            }
+            throw HttpException(response)
+        }
+    }
+
+    suspend fun searchRepositories(
+        query: String,
+        sort: String? = null
+    ): Result<List<GitHubRepo>> = safeCall {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@safeCall emptyList()
+        api.searchRepositories(query = clean, sort = sort).items
+    }
+
+    suspend fun getReleases(owner: String, repo: String): Result<List<GitHubRelease>> = safeCall {
+        api.getReleases(owner, repo)
+    }
+
+    suspend fun createRelease(
+        owner: String,
+        repo: String,
+        tagName: String,
+        targetBranch: String,
+        name: String,
+        body: String,
+        prerelease: Boolean
+    ): Result<GitHubRelease> = safeCall {
+        api.createRelease(
+            owner = owner,
+            repo = repo,
+            request = CreateReleaseRequest(
+                tagName = tagName.trim(),
+                targetCommitish = targetBranch,
+                name = name.trim().ifEmpty { tagName.trim() },
+                body = body.trim(),
+                prerelease = prerelease,
+                generateReleaseNotes = body.isBlank()
+            )
+        )
+    }
+
+    suspend fun deleteRelease(owner: String, repo: String, releaseId: Long): Result<Unit> = safeCall {
+        val response = api.deleteRelease(owner, repo, releaseId)
+        if (!response.isSuccessful) throw HttpException(response)
+    }
+
+    suspend fun getIssues(
+        owner: String,
+        repo: String,
+        state: String = "open"
+    ): Result<List<GitHubIssue>> = safeCall {
+        api.getIssues(owner, repo, state)
+    }
+
+    suspend fun createIssue(
+        owner: String,
+        repo: String,
+        title: String,
+        body: String?
+    ): Result<GitHubIssue> = safeCall {
+        api.createIssue(
+            owner = owner,
+            repo = repo,
+            request = CreateIssueRequest(
+                title = title.trim(),
+                body = body?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        )
+    }
+
+    suspend fun updateIssueState(
+        owner: String,
+        repo: String,
+        issueNumber: Int,
+        newState: String
+    ): Result<GitHubIssue> = safeCall {
+        api.updateIssue(
+            owner = owner,
+            repo = repo,
+            issueNumber = issueNumber,
+            request = UpdateIssueRequest(state = newState)
+        )
+    }
+
+    suspend fun isRepoStarred(owner: String, repo: String): Result<Boolean> = safeCall {
+        val response = api.checkRepoStarred(owner, repo)
+        when (response.code()) {
+            204 -> true
+            404 -> false
+            else -> throw HttpException(response)
+        }
+    }
+
+    suspend fun setRepoStarred(owner: String, repo: String, starred: Boolean): Result<Boolean> = safeCall {
+        val response = if (starred) api.starRepo(owner, repo) else api.unstarRepo(owner, repo)
+        if (!response.isSuccessful) throw HttpException(response)
+        starred
+    }
+
+    suspend fun forkRepository(owner: String, repo: String): Result<GitHubRepo> = safeCall {
+        api.forkRepo(owner, repo)
     }
 
     suspend fun getBranches(owner: String, repo: String): Result<List<GitHubBranch>> = safeCall {
@@ -342,6 +459,83 @@ class GitHubRepository {
         )
 
         items.size
+    }
+
+    /**
+     * Deletes multiple files and/or entire directories in a single atomic Git commit
+     * by posting a tree update with explicit `"sha": null` entries.
+     */
+    suspend fun deleteBatchAtomically(
+        owner: String,
+        repo: String,
+        branch: String,
+        filePaths: Set<String>,
+        dirPaths: Set<String>,
+        commitMessage: String
+    ): Result<Int> = safeCall {
+        val encodedBranch = encodeGitHubPath(branch.removePrefix("refs/heads/"))
+        val refResult = api.getBranchRef(owner, repo, encodedBranch)
+        val headCommitSha = refResult.gitObject.sha
+        val baseTreeSha = api.getGitCommit(owner, repo, headCommitSha).tree.sha
+
+        val pathsToDelete = linkedSetOf<String>()
+        filePaths.forEach { pathsToDelete.add(it.trim('/')) }
+
+        if (dirPaths.isNotEmpty()) {
+            val fullTree = api.getGitTree(owner, repo, baseTreeSha, recursive = 1)
+            val cleanDirs = dirPaths.map { it.trim('/') }.filter { it.isNotEmpty() }
+            fullTree.tree.forEach { node ->
+                if (node.type == "blob") {
+                    val nodePath = node.path.trim('/')
+                    if (cleanDirs.any { dir -> nodePath == dir || nodePath.startsWith("$dir/") }) {
+                        pathsToDelete.add(nodePath)
+                    }
+                }
+            }
+        }
+
+        if (pathsToDelete.isEmpty()) return@safeCall 0
+
+        val treeArray = JSONArray()
+        pathsToDelete.forEach { path ->
+            val obj = JSONObject()
+                .put("path", path)
+                .put("mode", "100644")
+                .put("type", "blob")
+                .put("sha", JSONObject.NULL)
+            treeArray.put(obj)
+        }
+        val payload = JSONObject()
+            .put("base_tree", baseTreeSha)
+            .put("tree", treeArray)
+            .toString()
+
+        val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val newTree = api.createRawTree(owner, repo, body)
+
+        val cleanMsg = commitMessage.trim().ifEmpty {
+            if (pathsToDelete.size == 1) "Delete ${pathsToDelete.first()}"
+            else "Delete ${pathsToDelete.size} items via GitForge"
+        }
+
+        val newCommit = api.createGitCommit(
+            owner = owner,
+            repo = repo,
+            request = CreateGitCommitRequest(
+                message = cleanMsg,
+                tree = newTree.sha,
+                parents = listOf(headCommitSha)
+            )
+        )
+
+        api.updateBranchRef(
+            owner = owner,
+            repo = repo,
+            branch = encodedBranch,
+            request = UpdateRefRequest(sha = newCommit.sha, force = false)
+        )
+
+        pathsToDelete.size
     }
 
     suspend fun deleteFile(

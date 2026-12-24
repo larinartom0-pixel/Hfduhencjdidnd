@@ -23,6 +23,7 @@ data class GitForgeExtendedColors(
     val branchAmber: Color,
     val folderBlue: Color,
     val syntaxPurple: Color,
+    val diffDelete: Color,
     val borderHairline: Color,
     val codeSurface: Color
 )
@@ -33,6 +34,7 @@ val LocalGitForgeColors = staticCompositionLocalOf {
         branchAmber = BranchAmber,
         folderBlue = FolderSky,
         syntaxPurple = SyntaxPurple,
+        diffDelete = DangerCoral,
         borderHairline = ObsidianOutline,
         codeSurface = ObsidianBg
     )
@@ -114,6 +116,7 @@ fun GitForgeTheme(
             branchAmber = BranchAmber,
             folderBlue = FolderSky,
             syntaxPurple = SyntaxPurple,
+            diffDelete = DangerCoral,
             borderHairline = ObsidianOutline,
             codeSurface = Color(0xFF0A0E14)
         )
@@ -123,6 +126,7 @@ fun GitForgeTheme(
             branchAmber = BranchAmberDark,
             folderBlue = ElectricBlueDark,
             syntaxPurple = Color(0xFF8250DF),
+            diffDelete = DangerCoralDark,
             borderHairline = DaylightOutline,
             codeSurface = Color(0xFFF3F6FA)
         )

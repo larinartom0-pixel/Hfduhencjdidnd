@@ -37,9 +37,11 @@ data class GitHubRepo(
     val language: String? = null,
     @Json(name = "stargazers_count") val stargazersCount: Int = 0,
     @Json(name = "forks_count") val forksCount: Int = 0,
+    @Json(name = "open_issues_count") val openIssuesCount: Int = 0,
     @Json(name = "default_branch") val defaultBranch: String = "main",
     @Json(name = "updated_at") val updatedAt: String = "",
     @Json(name = "html_url") val htmlUrl: String = "",
+    val topics: List<String> = emptyList(),
     val permissions: GitHubPermissions? = null
 )
 
@@ -200,4 +202,103 @@ data class UpdateRefRequest(
     val sha: String,
     val force: Boolean = false
 )
+
+@JsonClass(generateAdapter = true)
+data class GitTreeNode(
+    val path: String = "",
+    val mode: String = "",
+    val type: String = "", // "blob" or "tree"
+    val sha: String = "",
+    val size: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitTreeResponse(
+    val sha: String = "",
+    val tree: List<GitTreeNode> = emptyList(),
+    val truncated: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubSearchReposResponse(
+    @Json(name = "total_count") val totalCount: Int = 0,
+    val items: List<GitHubRepo> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubReleaseAsset(
+    val id: Long = 0L,
+    val name: String = "",
+    val size: Long = 0L,
+    @Json(name = "download_count") val downloadCount: Int = 0,
+    @Json(name = "browser_download_url") val browserDownloadUrl: String = "",
+    @Json(name = "content_type") val contentType: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubRelease(
+    val id: Long,
+    @Json(name = "tag_name") val tagName: String = "",
+    val name: String? = null,
+    val body: String? = null,
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
+    @Json(name = "published_at") val publishedAt: String? = null,
+    @Json(name = "created_at") val createdAt: String = "",
+    @Json(name = "html_url") val htmlUrl: String = "",
+    val author: GitHubOwner? = null,
+    val assets: List<GitHubReleaseAsset> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateReleaseRequest(
+    @Json(name = "tag_name") val tagName: String,
+    @Json(name = "target_commitish") val targetCommitish: String,
+    val name: String,
+    val body: String = "",
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
+    @Json(name = "generate_release_notes") val generateReleaseNotes: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubLabel(
+    val id: Long = 0L,
+    val name: String = "",
+    val color: String = "2F81F7"
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubIssuePullRequestRef(
+    val url: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubIssue(
+    val id: Long,
+    val number: Int,
+    val title: String = "",
+    val body: String? = null,
+    val state: String = "open",
+    val comments: Int = 0,
+    @Json(name = "created_at") val createdAt: String = "",
+    @Json(name = "html_url") val htmlUrl: String = "",
+    val user: GitHubOwner? = null,
+    val labels: List<GitHubLabel> = emptyList(),
+    @Json(name = "pull_request") val pullRequest: GitHubIssuePullRequestRef? = null
+) {
+    val isPullRequest: Boolean get() = pullRequest != null
+}
+
+@JsonClass(generateAdapter = true)
+data class CreateIssueRequest(
+    val title: String,
+    val body: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateIssueRequest(
+    val state: String
+)
+
 

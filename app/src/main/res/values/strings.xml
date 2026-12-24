@@ -72,6 +72,80 @@
     <string name="editor_delete_confirm">Видалити</string>
     <string name="editor_binary_notice">Цей файл є бінарним або завеликим для текстового редактора.</string>
 
+    <!-- Explore / Global Search -->
+    <string name="repos_tab_my">Мої репо</string>
+    <string name="repos_tab_explore">Пошук GitHub</string>
+    <string name="explore_search_hint">Знайти репо, тему або мову...</string>
+    <string name="explore_sort_stars">Зірки</string>
+    <string name="explore_sort_updated">Оновлені</string>
+    <string name="explore_sort_relevance">Релевантність</string>
+    <string name="explore_empty_hint">Введіть назву проєкту, наприклад compose, retrofit або android.</string>
+    <string name="explore_no_results">Нічого не знайдено за вашим запитом.</string>
+    <string name="explore_search_action">Шукати</string>
+
+    <!-- Delete Repository -->
+    <string name="repo_delete_button">Видалити репозиторій</string>
+    <string name="repo_delete_danger_zone">Небезпечна зона</string>
+    <string name="repo_delete_title">Видалити %1$s?</string>
+    <string name="repo_delete_warning">Ця дія незворотна: увесь код, гілки, коміти та релізи будуть остаточно видалені. Токен має містити право delete_repo.</string>
+    <string name="repo_delete_confirm_prompt">Введіть «%1$s» для підтвердження:</string>
+    <string name="repo_delete_confirm_action">Видалити назавжди</string>
+
+    <!-- Workspace Extras -->
+    <string name="workspace_new_folder">Нова папка</string>
+    <string name="workspace_select">Вибір</string>
+    <string name="workspace_releases">Релізи</string>
+    <string name="workspace_issues">Issues</string>
+    <string name="workspace_star">Зірка</string>
+    <string name="workspace_starred">В обраному</string>
+    <string name="workspace_fork">Форк</string>
+    <string name="workspace_read_only_other_repo">Публічний репозиторій іншого автора (тільки читання). Зробіть форк, щоб редагувати.</string>
+    <string name="draft_folder_badge">Локальна</string>
+    <string name="draft_folder_hint">Зберігається локально, доки не додасте файл</string>
+    <string name="draft_folder_dialog_title">Нова локальна папка</string>
+    <string name="draft_folder_dialog_hint">GitHub не підтримує порожні папки, тому ця папка зберігається локально. Щойно ви додасте або завантажите туди файл, вона автоматично з\'явиться на GitHub.</string>
+    <string name="draft_folder_name_placeholder">напр. docs або assets/icons</string>
+    <string name="draft_folder_create_action">Створити папку</string>
+
+    <!-- Multi-Select / Bulk Delete -->
+    <string name="selection_count">Обрано: %1$d</string>
+    <string name="selection_all">Усі</string>
+    <string name="selection_delete">Видалити</string>
+    <string name="bulk_delete_title">Видалити обране (%1$d)?</string>
+    <string name="bulk_delete_summary_remote">Файли та папки на GitHub буде видалено одним комітом: %1$d</string>
+    <string name="bulk_delete_summary_drafts">Локальні чернетки папок (видаляться миттєво): %1$d</string>
+    <string name="bulk_delete_commit_label">Повідомлення коміту</string>
+
+    <!-- Releases -->
+    <string name="releases_title">Релізи</string>
+    <string name="releases_empty">Релізів ще немає</string>
+    <string name="releases_create">Новий реліз</string>
+    <string name="releases_latest">Останній</string>
+    <string name="releases_prerelease">Pre-release</string>
+    <string name="releases_draft">Чернетка</string>
+    <string name="releases_assets">Файли релізу</string>
+    <string name="releases_download">Завантажити</string>
+    <string name="releases_downloads_count">%1$d завант.</string>
+    <string name="releases_delete_confirm_title">Видалити реліз %1$s?</string>
+    <string name="releases_delete_confirm_body">Сам Git-тег залишиться, але картку релізу та його файли буде видалено.</string>
+    <string name="releases_tag_label">Тег (напр. v1.0.1)</string>
+    <string name="releases_name_label">Назва релізу</string>
+    <string name="releases_notes_label">Нотатки (залиште порожнім для автогенерації)</string>
+    <string name="releases_prerelease_switch">Позначити як Pre-release</string>
+    <string name="releases_publish">Опублікувати</string>
+
+    <!-- Issues & Pull Requests -->
+    <string name="issues_title">Issues та PR</string>
+    <string name="issues_open">Відкриті</string>
+    <string name="issues_closed">Закриті</string>
+    <string name="issues_empty">Немає записів у цій категорії</string>
+    <string name="issues_create">Нове Issue</string>
+    <string name="issues_title_label">Заголовок</string>
+    <string name="issues_body_label">Опис (необов\'язково)</string>
+    <string name="issues_close_action">Закрити</string>
+    <string name="issues_reopen_action">Відкрити</string>
+    <string name="issues_pr_badge">PR</string>
+
     <!-- Common -->
     <string name="action_cancel">Скасувати</string>
     <string name="action_save">Зберегти</string>

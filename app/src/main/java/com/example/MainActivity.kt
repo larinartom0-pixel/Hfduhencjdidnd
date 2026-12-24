@@ -113,14 +113,26 @@ fun GitForgeApp(
                     composable(Routes.REPOS) {
                         ReposScreen(
                             user = state.currentUser,
+                            hasToken = state.hasToken,
                             repos = state.repos,
                             isLoading = state.isLoadingRepos,
                             isCreatingRepo = state.isCreatingRepo,
+                            isDeletingRepo = state.isDeletingRepo,
                             searchQuery = state.repoSearchQuery,
                             filter = state.repoFilter,
+                            reposTab = state.reposTab,
+                            exploreQuery = state.exploreQuery,
+                            exploreSort = state.exploreSort,
+                            exploreResults = state.exploreResults,
+                            isSearchingExplore = state.isSearchingExplore,
+                            exploreHasSearched = state.exploreHasSearched,
                             darkTheme = state.darkTheme,
+                            onSelectTab = viewModel::setReposTab,
                             onSearchChange = viewModel::updateRepoSearch,
                             onFilterChange = viewModel::updateRepoFilter,
+                            onExploreQueryChange = viewModel::updateExploreQuery,
+                            onExploreSortChange = viewModel::updateExploreSort,
+                            onSearchExplore = viewModel::searchGlobalRepos,
                             onRefresh = viewModel::loadRepositories,
                             onToggleTheme = viewModel::toggleDarkTheme,
                             onOpenRepo = { repo ->
@@ -139,6 +151,9 @@ fun GitForgeApp(
                                     navController.navigate(Routes.WORKSPACE)
                                 }
                             },
+                            onDeleteRepo = { owner, repoName, onDone ->
+                                viewModel.deleteRepository(owner, repoName, onDone)
+                            },
                             onLogout = {
                                 viewModel.logout {
                                     navController.navigate(Routes.CONNECT) {
@@ -155,14 +170,31 @@ fun GitForgeApp(
                             WorkspaceScreen(
                                 repo = activeRepo,
                                 hasToken = state.hasToken,
+                                currentUserLogin = state.currentUser?.login,
                                 branches = state.branches,
                                 currentBranch = state.currentBranch,
                                 currentPath = state.currentPath,
                                 items = state.directoryItems,
+                                draftFolders = state.draftFolders,
                                 isLoadingDirectory = state.isLoadingDirectory,
                                 isCreatingBranch = state.isCreatingBranch,
+                                isDeletingRepo = state.isDeletingRepo,
+                                isActiveRepoStarred = state.isActiveRepoStarred,
+                                isTogglingStar = state.isTogglingStar,
+                                isForkingRepo = state.isForkingRepo,
+                                isSelectionMode = state.isSelectionMode,
+                                selectedPaths = state.selectedPaths,
+                                selectedDraftPaths = state.selectedDraftPaths,
+                                isBulkDeleting = state.isBulkDeleting,
                                 commits = state.commits,
                                 isLoadingCommits = state.isLoadingCommits,
+                                releases = state.releases,
+                                isLoadingReleases = state.isLoadingReleases,
+                                isCreatingRelease = state.isCreatingRelease,
+                                issues = state.issues,
+                                issuesFilterState = state.issuesFilterState,
+                                isLoadingIssues = state.isLoadingIssues,
+                                isCreatingIssue = state.isCreatingIssue,
                                 uploadQueue = state.uploadQueue,
                                 isScanningUpload = state.isScanningUpload,
                                 includeUploadRootFolder = state.includeUploadRootFolder,
@@ -177,7 +209,19 @@ fun GitForgeApp(
                                 onRefresh = viewModel::refreshDirectory,
                                 onSwitchBranch = viewModel::switchBranch,
                                 onCreateBranch = viewModel::createNewBranch,
+                                onToggleStar = viewModel::toggleStarActiveRepo,
+                                onForkRepo = {
+                                    viewModel.forkActiveRepo { forked ->
+                                        viewModel.openRepository(forked)
+                                    }
+                                },
                                 onLoadCommits = viewModel::loadCommits,
+                                onLoadReleases = viewModel::loadReleases,
+                                onCreateRelease = viewModel::createRelease,
+                                onDeleteRelease = viewModel::deleteRelease,
+                                onLoadIssues = viewModel::loadIssues,
+                                onCreateIssue = viewModel::createIssue,
+                                onToggleIssueState = viewModel::toggleIssueState,
                                 onOpenFile = { item ->
                                     viewModel.openExistingFile(item) {
                                         navController.navigate(Routes.EDITOR)
@@ -188,6 +232,14 @@ fun GitForgeApp(
                                         navController.navigate(Routes.EDITOR)
                                     }
                                 },
+                                onCreateDraftFolder = viewModel::createLocalDraftFolder,
+                                onDeleteDraftFolder = viewModel::deleteLocalDraftFolder,
+                                onToggleSelectionMode = viewModel::toggleSelectionMode,
+                                onToggleFileSelection = viewModel::toggleFileSelection,
+                                onToggleDraftSelection = viewModel::toggleDraftSelection,
+                                onSelectAllVisible = viewModel::selectAllVisible,
+                                onClearSelection = viewModel::clearSelection,
+                                onConfirmBulkDelete = viewModel::deleteSelectedItems,
                                 onFilesPicked = viewModel::addPickedFilesToQueue,
                                 onFolderPicked = viewModel::addPickedFolderToQueue,
                                 onZipPicked = viewModel::addPickedZipToQueue,
@@ -196,6 +248,11 @@ fun GitForgeApp(
                                 onClearUploadQueue = viewModel::clearUploadQueue,
                                 onStartUpload = viewModel::uploadQueuedFiles,
                                 onUpdateRepoSettings = viewModel::updateActiveRepoDetails,
+                                onDeleteRepo = {
+                                    viewModel.deleteRepository(activeRepo.owner.login, activeRepo.name) {
+                                        navController.popBackStack()
+                                    }
+                                },
                                 onCopyUrlFeedback = { viewModel.showSnackbar("Clone URL скопійовано") },
                                 onRequestAddToken = {
                                     navController.navigate(Routes.CONNECT)
@@ -208,9 +265,10 @@ fun GitForgeApp(
                         val editorState = state.editorState
                         val repo = state.activeRepo
                         if (editorState != null && repo != null) {
+                            val isOwner = state.currentUser?.login?.equals(repo.owner.login, ignoreCase = true) == true
                             EditorScreen(
                                 editorState = editorState,
-                                canWrite = state.hasToken && (repo.permissions?.push != false),
+                                canWrite = state.hasToken && (repo.permissions?.push == true || isOwner),
                                 editorFontSp = state.editorFontSp,
                                 wordWrap = state.wordWrap,
                                 onTextChanged = viewModel::updateEditorText,
@@ -235,7 +293,9 @@ fun GitForgeApp(
 
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
                 ) { data ->
                     Snackbar(
                         snackbarData = data,

@@ -4,10 +4,13 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.DraftFolderHelper
 import com.example.data.local.TokenPreferences
 import com.example.data.remote.GitHubBranch
 import com.example.data.remote.GitHubCommitEntry
 import com.example.data.remote.GitHubContentItem
+import com.example.data.remote.GitHubIssue
+import com.example.data.remote.GitHubRelease
 import com.example.data.remote.GitHubRepo
 import com.example.data.remote.GitHubUser
 import com.example.data.repository.BatchUploadItem
@@ -23,6 +26,16 @@ import kotlinx.coroutines.launch
 
 enum class RepoFilter {
     ALL, PRIVATE, PUBLIC
+}
+
+enum class ReposTab {
+    MY_REPOS, EXPLORE
+}
+
+enum class ExploreSort(val apiValue: String?) {
+    BEST_MATCH(null),
+    STARS("stars"),
+    UPDATED("updated")
 }
 
 data class EditorFileState(
@@ -59,9 +72,18 @@ data class GitForgeUiState(
     val repos: List<GitHubRepo> = emptyList(),
     val isLoadingRepos: Boolean = false,
     val isCreatingRepo: Boolean = false,
+    val isDeletingRepo: Boolean = false,
     val repoSearchQuery: String = "",
     val repoFilter: RepoFilter = RepoFilter.ALL,
     val recentRepoSlugs: List<String> = emptyList(),
+
+    // Global Search / Explore
+    val reposTab: ReposTab = ReposTab.MY_REPOS,
+    val exploreQuery: String = "",
+    val exploreSort: ExploreSort = ExploreSort.STARS,
+    val exploreResults: List<GitHubRepo> = emptyList(),
+    val isSearchingExplore: Boolean = false,
+    val exploreHasSearched: Boolean = false,
 
     // Active Workspace
     val activeRepo: GitHubRepo? = null,
@@ -71,10 +93,33 @@ data class GitForgeUiState(
     val directoryItems: List<GitHubContentItem> = emptyList(),
     val isLoadingDirectory: Boolean = false,
     val isCreatingBranch: Boolean = false,
+    val isActiveRepoStarred: Boolean = false,
+    val isTogglingStar: Boolean = false,
+    val isForkingRepo: Boolean = false,
+
+    // Local Draft Folders
+    val draftFolders: Set<String> = emptySet(),
+
+    // Multi-Select & Bulk Delete
+    val isSelectionMode: Boolean = false,
+    val selectedPaths: Set<String> = emptySet(),
+    val selectedDraftPaths: Set<String> = emptySet(),
+    val isBulkDeleting: Boolean = false,
 
     // Commits
     val commits: List<GitHubCommitEntry> = emptyList(),
     val isLoadingCommits: Boolean = false,
+
+    // Releases
+    val releases: List<GitHubRelease> = emptyList(),
+    val isLoadingReleases: Boolean = false,
+    val isCreatingRelease: Boolean = false,
+
+    // Issues & Pull Requests
+    val issues: List<GitHubIssue> = emptyList(),
+    val issuesFilterState: String = "open",
+    val isLoadingIssues: Boolean = false,
+    val isCreatingIssue: Boolean = false,
 
     // Multi-file / Folder / ZIP Upload
     val uploadQueue: List<PickedUploadFile> = emptyList(),
@@ -121,6 +166,11 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefs.recentReposFlow.collect { recent ->
                 _uiState.update { it.copy(recentRepoSlugs = recent) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.draftFoldersFlow.collect { drafts ->
+                _uiState.update { it.copy(draftFolders = drafts) }
             }
         }
         restoreSession()
@@ -199,8 +249,15 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                     hasToken = false,
                     currentUser = null,
                     repos = emptyList(),
+                    reposTab = ReposTab.MY_REPOS,
                     activeRepo = null,
                     directoryItems = emptyList(),
+                    releases = emptyList(),
+                    issues = emptyList(),
+                    isActiveRepoStarred = false,
+                    isSelectionMode = false,
+                    selectedPaths = emptySet(),
+                    selectedDraftPaths = emptySet(),
                     editorState = null,
                     snackbarMessage = "Ви вийшли з облікового запису"
                 )
@@ -251,6 +308,77 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
 
     fun updateRepoFilter(filter: RepoFilter) {
         _uiState.update { it.copy(repoFilter = filter) }
+    }
+
+    fun setReposTab(tab: ReposTab) {
+        _uiState.update { it.copy(reposTab = tab) }
+    }
+
+    fun updateExploreQuery(query: String) {
+        _uiState.update { it.copy(exploreQuery = query) }
+    }
+
+    fun updateExploreSort(sort: ExploreSort) {
+        _uiState.update { it.copy(exploreSort = sort) }
+        if (_uiState.value.exploreQuery.isNotBlank()) {
+            searchGlobalRepos()
+        }
+    }
+
+    fun searchGlobalRepos() {
+        val query = _uiState.value.exploreQuery.trim()
+        if (query.isEmpty()) {
+            showError("Введіть запит для пошуку репозиторіїв")
+            return
+        }
+        val sort = _uiState.value.exploreSort.apiValue
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingExplore = true, exploreHasSearched = true) }
+            repository.searchRepositories(query = query, sort = sort)
+                .onSuccess { list ->
+                    _uiState.update {
+                        it.copy(isSearchingExplore = false, exploreResults = list)
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingExplore = false,
+                            errorMessage = err.message ?: "Помилка пошуку репозиторіїв"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteRepository(owner: String, repo: String, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingRepo = true) }
+            repository.deleteRepository(owner, repo)
+                .onSuccess {
+                    val targetFull = "$owner/$repo"
+                    _uiState.update { state ->
+                        val activeMatches = state.activeRepo?.fullName.equals(targetFull, ignoreCase = true)
+                        state.copy(
+                            isDeletingRepo = false,
+                            repos = state.repos.filterNot { it.fullName.equals(targetFull, ignoreCase = true) },
+                            exploreResults = state.exploreResults.filterNot { it.fullName.equals(targetFull, ignoreCase = true) },
+                            activeRepo = if (activeMatches) null else state.activeRepo,
+                            directoryItems = if (activeMatches) emptyList() else state.directoryItems,
+                            snackbarMessage = "Репозиторій $repo видалено"
+                        )
+                    }
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isDeletingRepo = false,
+                            errorMessage = err.message ?: "Не вдалося видалити репозиторій"
+                        )
+                    }
+                }
+        }
     }
 
     fun createRepository(
@@ -324,17 +452,97 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                     directoryItems = emptyList(),
                     branches = emptyList(),
                     commits = emptyList(),
+                    releases = emptyList(),
+                    issues = emptyList(),
+                    isActiveRepoStarred = false,
+                    isSelectionMode = false,
+                    selectedPaths = emptySet(),
+                    selectedDraftPaths = emptySet(),
                     isLoadingDirectory = true
                 )
             }
-            // Fetch branches and root directory in parallel
+            // Fetch branches, star state, and root directory in parallel
             launch {
                 repository.getBranches(repo.owner.login, repo.name)
                     .onSuccess { branchList ->
                         _uiState.update { it.copy(branches = branchList) }
                     }
             }
+            if (_uiState.value.hasToken) {
+                launch {
+                    repository.isRepoStarred(repo.owner.login, repo.name)
+                        .onSuccess { starred ->
+                            _uiState.update { it.copy(isActiveRepoStarred = starred) }
+                        }
+                }
+            }
             loadDirectoryInternal(repo.owner.login, repo.name, "", repo.defaultBranch)
+        }
+    }
+
+    fun toggleStarActiveRepo() {
+        val repo = _uiState.value.activeRepo ?: return
+        if (!_uiState.value.hasToken) {
+            showError("Додайте токен, щоб ставити зірки репозиторіям")
+            return
+        }
+        val target = !_uiState.value.isActiveRepoStarred
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTogglingStar = true) }
+            repository.setRepoStarred(repo.owner.login, repo.name, target)
+                .onSuccess { newStarred ->
+                    val delta = if (newStarred) 1 else -1
+                    _uiState.update { state ->
+                        val updatedRepo = state.activeRepo?.let { current ->
+                            current.copy(stargazersCount = (current.stargazersCount + delta).coerceAtLeast(0))
+                        }
+                        state.copy(
+                            isTogglingStar = false,
+                            isActiveRepoStarred = newStarred,
+                            activeRepo = updatedRepo,
+                            snackbarMessage = if (newStarred) "Додано в зірочки" else "Зірочку знято"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isTogglingStar = false,
+                            errorMessage = err.message ?: "Не вдалося оновити зірку"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun forkActiveRepo(onForked: (GitHubRepo) -> Unit) {
+        val repo = _uiState.value.activeRepo ?: return
+        if (!_uiState.value.hasToken) {
+            showError("Додайте токен, щоб зробити форк репозиторію")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isForkingRepo = true) }
+            repository.forkRepository(repo.owner.login, repo.name)
+                .onSuccess { forked ->
+                    _uiState.update { state ->
+                        val exists = state.repos.any { it.id == forked.id }
+                        state.copy(
+                            isForkingRepo = false,
+                            repos = if (exists) state.repos else listOf(forked) + state.repos,
+                            snackbarMessage = "Форк створено: ${forked.fullName}"
+                        )
+                    }
+                    onForked(forked)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isForkingRepo = false,
+                            errorMessage = err.message ?: "Не вдалося зробити форк"
+                        )
+                    }
+                }
         }
     }
 
@@ -367,7 +575,15 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
 
     fun switchBranch(branchName: String) {
         val repo = _uiState.value.activeRepo ?: return
-        _uiState.update { it.copy(currentBranch = branchName, currentPath = "") }
+        _uiState.update {
+            it.copy(
+                currentBranch = branchName,
+                currentPath = "",
+                isSelectionMode = false,
+                selectedPaths = emptySet(),
+                selectedDraftPaths = emptySet()
+            )
+        }
         viewModelScope.launch {
             loadDirectoryInternal(repo.owner.login, repo.name, "", branchName)
         }
@@ -398,6 +614,9 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                             branches = refreshed ?: it.branches,
                             currentBranch = cleanName,
                             currentPath = "",
+                            isSelectionMode = false,
+                            selectedPaths = emptySet(),
+                            selectedDraftPaths = emptySet(),
                             snackbarMessage = "Створено гілку $cleanName"
                         )
                     }
@@ -415,7 +634,14 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
     fun navigateToDirectory(path: String) {
         val repo = _uiState.value.activeRepo ?: return
         val cleanPath = path.trim('/')
-        _uiState.update { it.copy(currentPath = cleanPath) }
+        _uiState.update {
+            it.copy(
+                currentPath = cleanPath,
+                isSelectionMode = false,
+                selectedPaths = emptySet(),
+                selectedDraftPaths = emptySet()
+            )
+        }
         viewModelScope.launch {
             loadDirectoryInternal(repo.owner.login, repo.name, cleanPath, _uiState.value.currentBranch)
         }
@@ -441,27 +667,215 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun createLocalDraftFolder(nameOrPath: String) {
+        val repo = _uiState.value.activeRepo ?: return
+        val branch = _uiState.value.currentBranch
+        val segments = nameOrPath
+            .replace('\\', '/')
+            .split("/")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." }
+        if (segments.isEmpty()) {
+            showError("Введіть коректну назву папки")
+            return
+        }
+        if (segments.any { it == ".." }) {
+            showError("Недопустимий шлях папки")
+            return
+        }
+        val relPath = segments.joinToString("/")
+        val baseDir = _uiState.value.currentPath.trim('/')
+        val fullPath = if (baseDir.isEmpty()) relPath else "$baseDir/$relPath"
+        viewModelScope.launch {
+            prefs.addDraftFolder(repo.fullName, branch, fullPath)
+            _uiState.update {
+                it.copy(snackbarMessage = "Локальну папку «$relPath» створено. Додайте файл, щоб зберегти її на GitHub.")
+            }
+        }
+    }
+
+    fun deleteLocalDraftFolder(folderPath: String) {
+        val repo = _uiState.value.activeRepo ?: return
+        val branch = _uiState.value.currentBranch
+        viewModelScope.launch {
+            prefs.removeDraftFolderAndChildren(repo.fullName, branch, folderPath)
+            _uiState.update { state ->
+                val nextSelectedDrafts = state.selectedDraftPaths - folderPath
+                val stillInSelection = state.isSelectionMode &&
+                    (state.selectedPaths.isNotEmpty() || nextSelectedDrafts.isNotEmpty())
+                state.copy(
+                    selectedDraftPaths = nextSelectedDrafts,
+                    isSelectionMode = stillInSelection,
+                    snackbarMessage = "Локальну папку видалено"
+                )
+            }
+        }
+    }
+
+    fun toggleSelectionMode() {
+        _uiState.update { state ->
+            if (state.isSelectionMode) {
+                state.copy(
+                    isSelectionMode = false,
+                    selectedPaths = emptySet(),
+                    selectedDraftPaths = emptySet()
+                )
+            } else {
+                state.copy(isSelectionMode = true)
+            }
+        }
+    }
+
+    fun toggleFileSelection(path: String) {
+        _uiState.update { state ->
+            val next = if (path in state.selectedPaths) {
+                state.selectedPaths - path
+            } else {
+                state.selectedPaths + path
+            }
+            state.copy(
+                isSelectionMode = true,
+                selectedPaths = next
+            )
+        }
+    }
+
+    fun toggleDraftSelection(path: String) {
+        _uiState.update { state ->
+            val next = if (path in state.selectedDraftPaths) {
+                state.selectedDraftPaths - path
+            } else {
+                state.selectedDraftPaths + path
+            }
+            state.copy(
+                isSelectionMode = true,
+                selectedDraftPaths = next
+            )
+        }
+    }
+
+    fun selectAllVisible(visibleDraftPaths: List<String>) {
+        _uiState.update { state ->
+            state.copy(
+                isSelectionMode = true,
+                selectedPaths = state.directoryItems.map { it.path }.toSet(),
+                selectedDraftPaths = visibleDraftPaths.toSet()
+            )
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update {
+            it.copy(
+                isSelectionMode = false,
+                selectedPaths = emptySet(),
+                selectedDraftPaths = emptySet()
+            )
+        }
+    }
+
+    fun deleteSelectedItems(commitMessage: String, onDone: () -> Unit) {
+        val repo = _uiState.value.activeRepo ?: return
+        val branch = _uiState.value.currentBranch
+        val selectedRemote = _uiState.value.selectedPaths
+        val selectedDrafts = _uiState.value.selectedDraftPaths
+
+        if (selectedRemote.isEmpty() && selectedDrafts.isEmpty()) {
+            clearSelection()
+            onDone()
+            return
+        }
+
+        val itemsByPath = _uiState.value.directoryItems.associateBy { it.path }
+        val filePaths = selectedRemote.filter { itemsByPath[it]?.type != "dir" }.toSet()
+        val dirPaths = selectedRemote.filter { itemsByPath[it]?.type == "dir" }.toSet()
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBulkDeleting = true) }
+
+            selectedDrafts.forEach { draftPath ->
+                prefs.removeDraftFolderAndChildren(repo.fullName, branch, draftPath)
+            }
+
+            if (filePaths.isEmpty() && dirPaths.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        isBulkDeleting = false,
+                        isSelectionMode = false,
+                        selectedPaths = emptySet(),
+                        selectedDraftPaths = emptySet(),
+                        snackbarMessage = "Локальні папки видалено"
+                    )
+                }
+                onDone()
+                return@launch
+            }
+
+            repository.deleteBatchAtomically(
+                owner = repo.owner.login,
+                repo = repo.name,
+                branch = branch,
+                filePaths = filePaths,
+                dirPaths = dirPaths,
+                commitMessage = commitMessage
+            ).onSuccess { deletedCount ->
+                _uiState.update {
+                    it.copy(
+                        isBulkDeleting = false,
+                        isSelectionMode = false,
+                        selectedPaths = emptySet(),
+                        selectedDraftPaths = emptySet(),
+                        snackbarMessage = "Видалено файлів одним комітом: $deletedCount"
+                    )
+                }
+                loadDirectoryInternal(
+                    repo.owner.login,
+                    repo.name,
+                    _uiState.value.currentPath,
+                    branch
+                )
+                onDone()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBulkDeleting = false,
+                        errorMessage = err.message ?: "Помилка масового видалення"
+                    )
+                }
+            }
+        }
+    }
+
     private suspend fun loadDirectoryInternal(
         owner: String,
         repo: String,
         path: String,
         branch: String
     ) {
+        val cleanPath = path.trim('/')
         _uiState.update { it.copy(isLoadingDirectory = true) }
-        repository.getDirectoryContents(owner, repo, path, branch)
+        repository.getDirectoryContents(owner, repo, cleanPath, branch)
             .onSuccess { items ->
                 _uiState.update {
                     it.copy(isLoadingDirectory = false, directoryItems = items)
                 }
             }
             .onFailure { err ->
-                // Empty repo (404 on root contents) should show clean empty state rather than blocking crash
-                val isEmptyRepo = path.isEmpty() && (err.message?.contains("404") == true || err.message?.contains("empty", ignoreCase = true) == true)
+                val isNotFound = err.message?.contains("404") == true ||
+                    err.message?.contains("empty", ignoreCase = true) == true ||
+                    err.message?.contains("Not Found", ignoreCase = true) == true
+                val draftPrefix = "${owner}/${repo}::${branch}::"
+                val isLocalDraftPath = cleanPath.isNotEmpty() && _uiState.value.draftFolders.any { entry ->
+                    if (!entry.startsWith(draftPrefix)) return@any false
+                    val draftPath = entry.removePrefix(draftPrefix).trim('/')
+                    draftPath == cleanPath || draftPath.startsWith("$cleanPath/")
+                }
+                val treatAsEmpty = isNotFound && (cleanPath.isEmpty() || isLocalDraftPath)
                 _uiState.update {
                     it.copy(
                         isLoadingDirectory = false,
-                        directoryItems = if (isEmptyRepo) emptyList() else it.directoryItems,
-                        errorMessage = if (isEmptyRepo) null else err.message
+                        directoryItems = if (treatAsEmpty) emptyList() else it.directoryItems,
+                        errorMessage = if (treatAsEmpty) null else err.message
                     )
                 }
             }
@@ -479,6 +893,175 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update {
                         it.copy(isLoadingCommits = false, errorMessage = err.message)
                     }
+                }
+        }
+    }
+
+    fun loadReleases() {
+        val repo = _uiState.value.activeRepo ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingReleases = true) }
+            repository.getReleases(repo.owner.login, repo.name)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(isLoadingReleases = false, releases = list) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingReleases = false,
+                            errorMessage = err.message ?: "Не вдалося завантажити релізи"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun createRelease(
+        tag: String,
+        name: String,
+        body: String,
+        prerelease: Boolean,
+        onCreated: () -> Unit
+    ) {
+        val repo = _uiState.value.activeRepo ?: return
+        val cleanTag = tag.trim()
+        if (cleanTag.isEmpty()) {
+            showError("Вкажіть тег релізу (напр. v1.0.0)")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingRelease = true) }
+            repository.createRelease(
+                owner = repo.owner.login,
+                repo = repo.name,
+                tagName = cleanTag,
+                targetBranch = _uiState.value.currentBranch,
+                name = name,
+                body = body,
+                prerelease = prerelease
+            ).onSuccess { created ->
+                _uiState.update { state ->
+                    state.copy(
+                        isCreatingRelease = false,
+                        releases = listOf(created) + state.releases,
+                        snackbarMessage = "Реліз ${created.tagName} опубліковано"
+                    )
+                }
+                onCreated()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCreatingRelease = false,
+                        errorMessage = err.message ?: "Не вдалося створити реліз"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteRelease(releaseId: Long) {
+        val repo = _uiState.value.activeRepo ?: return
+        viewModelScope.launch {
+            repository.deleteRelease(repo.owner.login, repo.name, releaseId)
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            releases = state.releases.filterNot { it.id == releaseId },
+                            snackbarMessage = "Реліз видалено"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    showError(err.message ?: "Не вдалося видалити реліз")
+                }
+        }
+    }
+
+    fun loadIssues(stateFilter: String = _uiState.value.issuesFilterState) {
+        val repo = _uiState.value.activeRepo ?: return
+        _uiState.update { it.copy(issuesFilterState = stateFilter, isLoadingIssues = true) }
+        viewModelScope.launch {
+            repository.getIssues(repo.owner.login, repo.name, stateFilter)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(isLoadingIssues = false, issues = list) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingIssues = false,
+                            errorMessage = err.message ?: "Не вдалося завантажити Issues"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun createIssue(title: String, body: String, onCreated: () -> Unit) {
+        val repo = _uiState.value.activeRepo ?: return
+        if (title.isBlank()) {
+            showError("Вкажіть заголовок Issue")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingIssue = true) }
+            repository.createIssue(repo.owner.login, repo.name, title, body)
+                .onSuccess { created ->
+                    _uiState.update { state ->
+                        val nextList = if (state.issuesFilterState == "open") {
+                            listOf(created) + state.issues
+                        } else {
+                            state.issues
+                        }
+                        state.copy(
+                            isCreatingIssue = false,
+                            issues = nextList,
+                            activeRepo = state.activeRepo?.copy(
+                                openIssuesCount = (state.activeRepo.openIssuesCount + 1)
+                            ),
+                            snackbarMessage = "Issue #${created.number} створено"
+                        )
+                    }
+                    onCreated()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isCreatingIssue = false,
+                            errorMessage = err.message ?: "Не вдалося створити Issue"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleIssueState(issue: GitHubIssue) {
+        val repo = _uiState.value.activeRepo ?: return
+        val newState = if (issue.state == "open") "closed" else "open"
+        viewModelScope.launch {
+            repository.updateIssueState(repo.owner.login, repo.name, issue.number, newState)
+                .onSuccess { updated ->
+                    _uiState.update { state ->
+                        val nextList = if (state.issuesFilterState == updated.state) {
+                            state.issues.map { if (it.id == updated.id) updated else it }
+                        } else {
+                            state.issues.filterNot { it.id == updated.id }
+                        }
+                        val delta = if (updated.state == "open") 1 else -1
+                        state.copy(
+                            issues = nextList,
+                            activeRepo = state.activeRepo?.let { cur ->
+                                cur.copy(openIssuesCount = (cur.openIssuesCount + delta).coerceAtLeast(0))
+                            },
+                            snackbarMessage = if (newState == "closed") {
+                                "#${issue.number} закрито"
+                            } else {
+                                "#${issue.number} знову відкрито"
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    showError(err.message ?: "Не вдалося оновити статус")
                 }
         }
     }
@@ -671,6 +1254,9 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                 }
             ).onSuccess { count ->
                 UploadArchiveHelper.cleanupTempFiles(queue)
+                batchItems.forEach { uploaded ->
+                    prefs.clearDraftFoldersCoveredByFile(repo.fullName, branch, uploaded.targetPath)
+                }
                 _uiState.update {
                     it.copy(
                         isUploading = false,
@@ -850,6 +1436,7 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                 existingSha = editor.sha
             ).onSuccess { response ->
                 val newSha = response.content?.sha ?: editor.sha
+                prefs.clearDraftFoldersCoveredByFile(repo.fullName, editor.branch, editor.path)
                 _uiState.update { state ->
                     state.copy(
                         editorState = state.editorState?.copy(

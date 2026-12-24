@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,16 +17,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.ForkRight
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
@@ -48,6 +56,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -63,16 +73,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.remote.GitHubRepo
 import com.example.data.remote.GitHubUser
+import com.example.ui.ExploreSort
 import com.example.ui.RepoFilter
+import com.example.ui.ReposTab
 import com.example.ui.components.LanguageBadge
 import com.example.ui.components.TactileActionButton
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -82,24 +96,39 @@ import com.example.ui.theme.LocalGitForgeColors
 @Composable
 fun ReposScreen(
     user: GitHubUser?,
+    hasToken: Boolean,
     repos: List<GitHubRepo>,
     isLoading: Boolean,
     isCreatingRepo: Boolean,
+    isDeletingRepo: Boolean,
     searchQuery: String,
     filter: RepoFilter,
+    reposTab: ReposTab,
+    exploreQuery: String,
+    exploreSort: ExploreSort,
+    exploreResults: List<GitHubRepo>,
+    isSearchingExplore: Boolean,
+    exploreHasSearched: Boolean,
     darkTheme: Boolean,
+    onSelectTab: (ReposTab) -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterChange: (RepoFilter) -> Unit,
+    onExploreQueryChange: (String) -> Unit,
+    onExploreSortChange: (ExploreSort) -> Unit,
+    onSearchExplore: () -> Unit,
     onRefresh: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenRepo: (GitHubRepo) -> Unit,
     onOpenRepoBySlug: (String) -> Unit,
     onCreateRepo: (name: String, desc: String, isPrivate: Boolean, autoInit: Boolean, onDone: () -> Unit) -> Unit,
+    onDeleteRepo: (owner: String, repo: String, onDone: () -> Unit) -> Unit,
     onLogout: () -> Unit
 ) {
     val gitColors = LocalGitForgeColors.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var showSlugDialog by rememberSaveable { mutableStateOf(false) }
+    var repoToDelete by remember { mutableStateOf<GitHubRepo?>(null) }
 
     val filteredRepos = remember(repos, searchQuery, filter) {
         repos.filter { repo ->
@@ -155,14 +184,16 @@ fun ReposScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("refresh_repos_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.action_refresh)
-                        )
+                    if (hasToken && reposTab == ReposTab.MY_REPOS) {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.testTag("refresh_repos_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.action_refresh)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onToggleTheme,
@@ -173,14 +204,16 @@ fun ReposScreen(
                             contentDescription = "Тема"
                         )
                     }
-                    IconButton(
-                        onClick = onLogout,
-                        modifier = Modifier.testTag("logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Logout,
-                            contentDescription = stringResource(R.string.repos_logout)
-                        )
+                    if (hasToken) {
+                        IconButton(
+                            onClick = onLogout,
+                            modifier = Modifier.testTag("logout_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = stringResource(R.string.repos_logout)
+                            )
+                        }
                     }
                 }
             )
@@ -196,151 +229,318 @@ fun ReposScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp)
-                    .padding(horizontal = 16.dp)
             ) {
-                Spacer(Modifier.height(12.dp))
-
-                // Quick Action Row: Create Repo + Open by URL
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    TactileActionButton(
-                        text = stringResource(R.string.repos_new_repo),
-                        onClick = { showCreateDialog = true },
-                        icon = Icons.Rounded.Add,
-                        containerColor = gitColors.commitGreen,
-                        contentColor = Color.White,
-                        modifier = Modifier.weight(1f),
-                        testTag = "new_repo_button"
-                    )
-                    OutlinedButton(
-                        onClick = { showSlugDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, gitColors.borderHairline),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("open_slug_dialog_button")
+                if (hasToken) {
+                    TabRow(
+                        selectedTabIndex = if (reposTab == ReposTab.MY_REPOS) 0 else 1,
+                        containerColor = MaterialTheme.colorScheme.surface
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                        Tab(
+                            selected = reposTab == ReposTab.MY_REPOS,
+                            onClick = { onSelectTab(ReposTab.MY_REPOS) },
+                            text = { Text(stringResource(R.string.repos_tab_my)) },
+                            modifier = Modifier.testTag("tab_my_repos")
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.repos_open_slug),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Tab(
+                            selected = reposTab == ReposTab.EXPLORE,
+                            onClick = { onSelectTab(ReposTab.EXPLORE) },
+                            text = { Text(stringResource(R.string.repos_tab_explore)) },
+                            modifier = Modifier.testTag("tab_explore_repos")
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Spacer(Modifier.height(12.dp))
 
-                // Search Bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = { Text(stringResource(R.string.repos_search_hint)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchChange("") }) {
+                    val activeTab = if (hasToken) reposTab else ReposTab.EXPLORE
+                    if (activeTab == ReposTab.MY_REPOS) {
+                        // Quick Action Row: Create Repo + Open by URL
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TactileActionButton(
+                                text = stringResource(R.string.repos_new_repo),
+                                onClick = { showCreateDialog = true },
+                                icon = Icons.Rounded.Add,
+                                containerColor = gitColors.commitGreen,
+                                contentColor = Color.White,
+                                modifier = Modifier.weight(1f),
+                                testTag = "new_repo_button"
+                            )
+                            OutlinedButton(
+                                onClick = { showSlugDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, gitColors.borderHairline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("open_slug_dialog_button")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Очистити"
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.repos_open_slug),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("repo_search_input")
-                )
 
-                Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(12.dp))
 
-                // Filter Chips
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    FilterChip(
-                        selected = filter == RepoFilter.ALL,
-                        onClick = { onFilterChange(RepoFilter.ALL) },
-                        label = { Text("${stringResource(R.string.repos_filter_all)} (${repos.size})") },
-                        modifier = Modifier.testTag("filter_all")
-                    )
-                    FilterChip(
-                        selected = filter == RepoFilter.PRIVATE,
-                        onClick = { onFilterChange(RepoFilter.PRIVATE) },
-                        label = { Text(stringResource(R.string.repos_filter_private)) },
-                        modifier = Modifier.testTag("filter_private")
-                    )
-                    FilterChip(
-                        selected = filter == RepoFilter.PUBLIC,
-                        onClick = { onFilterChange(RepoFilter.PUBLIC) },
-                        label = { Text(stringResource(R.string.repos_filter_public)) },
-                        modifier = Modifier.testTag("filter_public")
-                    )
-                }
+                        // Search Bar
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
+                            placeholder = { Text(stringResource(R.string.repos_search_hint)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Очистити"
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("repo_search_input")
+                        )
 
-                Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(8.dp))
 
-                if (isLoading && repos.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                } else if (filteredRepos.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp)
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(48.dp)
+                        // Filter Chips
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            FilterChip(
+                                selected = filter == RepoFilter.ALL,
+                                onClick = { onFilterChange(RepoFilter.ALL) },
+                                label = { Text("${stringResource(R.string.repos_filter_all)} (${repos.size})") },
+                                modifier = Modifier.testTag("filter_all")
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(R.string.repos_empty_title),
-                                style = MaterialTheme.typography.titleMedium
+                            FilterChip(
+                                selected = filter == RepoFilter.PRIVATE,
+                                onClick = { onFilterChange(RepoFilter.PRIVATE) },
+                                label = { Text(stringResource(R.string.repos_filter_private)) },
+                                modifier = Modifier.testTag("filter_private")
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(R.string.repos_empty_subtitle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            FilterChip(
+                                selected = filter == RepoFilter.PUBLIC,
+                                onClick = { onFilterChange(RepoFilter.PUBLIC) },
+                                label = { Text(stringResource(R.string.repos_filter_public)) },
+                                modifier = Modifier.testTag("filter_public")
                             )
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(filteredRepos, key = { it.id }) { repo ->
-                            RepoCard(
-                                repo = repo,
-                                onClick = { onOpenRepo(repo) }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        if (isLoading && repos.isEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        } else if (filteredRepos.isEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.repos_empty_title),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.repos_empty_subtitle),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(filteredRepos, key = { it.id }) { repo ->
+                                    val canDelete = hasToken && (
+                                        repo.permissions?.admin == true ||
+                                            (user != null && repo.owner.login.equals(user.login, ignoreCase = true))
+                                        )
+                                    RepoCard(
+                                        repo = repo,
+                                        showOwnerAvatar = false,
+                                        onClick = { onOpenRepo(repo) },
+                                        onRequestDelete = if (canDelete) ({ repoToDelete = repo }) else null
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // EXPLORE / Global GitHub Search Tab
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = exploreQuery,
+                                onValueChange = onExploreQueryChange,
+                                placeholder = { Text(stringResource(R.string.explore_search_hint)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (exploreQuery.isNotEmpty()) {
+                                        IconButton(onClick = { onExploreQueryChange("") }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Очистити"
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        keyboardController?.hide()
+                                        onSearchExplore()
+                                    }
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("explore_search_input")
                             )
+                            TactileActionButton(
+                                text = stringResource(R.string.explore_search_action),
+                                onClick = {
+                                    keyboardController?.hide()
+                                    onSearchExplore()
+                                },
+                                isLoading = isSearchingExplore,
+                                enabled = exploreQuery.isNotBlank(),
+                                testTag = "explore_search_button"
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            FilterChip(
+                                selected = exploreSort == ExploreSort.STARS,
+                                onClick = { onExploreSortChange(ExploreSort.STARS) },
+                                label = { Text(stringResource(R.string.explore_sort_stars)) },
+                                modifier = Modifier.testTag("explore_sort_stars")
+                            )
+                            FilterChip(
+                                selected = exploreSort == ExploreSort.UPDATED,
+                                onClick = { onExploreSortChange(ExploreSort.UPDATED) },
+                                label = { Text(stringResource(R.string.explore_sort_updated)) },
+                                modifier = Modifier.testTag("explore_sort_updated")
+                            )
+                            FilterChip(
+                                selected = exploreSort == ExploreSort.BEST_MATCH,
+                                onClick = { onExploreSortChange(ExploreSort.BEST_MATCH) },
+                                label = { Text(stringResource(R.string.explore_sort_relevance)) },
+                                modifier = Modifier.testTag("explore_sort_relevance")
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        if (isSearchingExplore) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        } else if (exploreResults.isEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Explore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = if (exploreHasSearched) {
+                                            stringResource(R.string.explore_no_results)
+                                        } else {
+                                            stringResource(R.string.explore_empty_hint)
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(exploreResults, key = { it.id }) { repo ->
+                                    RepoCard(
+                                        repo = repo,
+                                        showOwnerAvatar = true,
+                                        onClick = { onOpenRepo(repo) },
+                                        onRequestDelete = null
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -369,12 +569,28 @@ fun ReposScreen(
             }
         )
     }
+
+    val pendingDelete = repoToDelete
+    if (pendingDelete != null) {
+        DeleteRepoConfirmDialog(
+            repo = pendingDelete,
+            isDeleting = isDeletingRepo,
+            onDismiss = { if (!isDeletingRepo) repoToDelete = null },
+            onConfirmDelete = {
+                onDeleteRepo(pendingDelete.owner.login, pendingDelete.name) {
+                    repoToDelete = null
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun RepoCard(
     repo: GitHubRepo,
-    onClick: () -> Unit
+    showOwnerAvatar: Boolean,
+    onClick: () -> Unit,
+    onRequestDelete: (() -> Unit)?
 ) {
     val gitColors = LocalGitForgeColors.current
     Card(
@@ -396,13 +612,25 @@ private fun RepoCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = if (repo.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Public,
-                        contentDescription = if (repo.isPrivate) "Приватний" else "Публічний",
-                        tint = if (repo.isPrivate) gitColors.branchAmber else gitColors.folderBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
+                    if (showOwnerAvatar && !repo.owner.avatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = repo.owner.avatarUrl,
+                            contentDescription = repo.owner.login,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Icon(
+                            imageVector = if (repo.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Public,
+                            contentDescription = if (repo.isPrivate) "Приватний" else "Публічний",
+                            tint = if (repo.isPrivate) gitColors.branchAmber else gitColors.folderBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
                         text = repo.fullName,
                         style = MaterialTheme.typography.titleMedium,
@@ -411,11 +639,27 @@ private fun RepoCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Відкрити",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onRequestDelete != null) {
+                        IconButton(
+                            onClick = onRequestDelete,
+                            modifier = Modifier.testTag("delete_repo_card_${repo.name}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.repo_delete_button),
+                                tint = gitColors.diffDelete,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Відкрити",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (!repo.description.isNullOrBlank()) {
@@ -433,7 +677,8 @@ private fun RepoCard(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
                 if (!repo.language.isNullOrBlank()) {
                     LanguageBadge(language = repo.language)
@@ -466,6 +711,40 @@ private fun RepoCard(
                         Spacer(Modifier.width(3.dp))
                         Text(
                             text = repo.stargazersCount.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (repo.forksCount > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.ForkRight,
+                            contentDescription = "Форки",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = repo.forksCount.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (repo.openIssuesCount > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = "Issues",
+                            tint = gitColors.syntaxPurple,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = repo.openIssuesCount.toString(),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

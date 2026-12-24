@@ -1,9 +1,12 @@
 package com.example
 
+import com.example.data.local.DraftFolderHelper
 import com.example.data.repository.UploadArchiveHelper
 import com.example.ui.GitForgeViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
@@ -31,5 +34,33 @@ class ExampleUnitTest {
         assertNull(UploadArchiveHelper.sanitizeRelativePath("__MACOSX/._file.txt"))
         assertNull(UploadArchiveHelper.sanitizeRelativePath("repo/.git/HEAD"))
         assertNull(UploadArchiveHelper.sanitizeRelativePath("folder/.DS_Store"))
+    }
+
+    @Test
+    fun draftFolderHelper_checksCoverageAndResolvesDirectChildren() {
+        assertTrue(DraftFolderHelper.isDraftCoveredByFile("assets/icons", "assets/icons/home.png"))
+        assertTrue(DraftFolderHelper.isDraftCoveredByFile("docs", "docs/nested/guide.md"))
+        assertFalse(DraftFolderHelper.isDraftCoveredByFile("doc", "docs/guide.md"))
+        assertFalse(DraftFolderHelper.isDraftCoveredByFile("assets", "src/Main.kt"))
+
+        val entries = setOf(
+            "owner/repo::main::docs",
+            "owner/repo::main::assets/icons",
+            "owner/repo::main::assets/images",
+            "owner/repo::dev::ignored",
+            "other/repo::main::ignored"
+        )
+        assertEquals(
+            listOf("assets", "docs"),
+            DraftFolderHelper.directChildDraftPaths(entries, "owner/repo", "main", "")
+        )
+        assertEquals(
+            listOf("assets/icons", "assets/images"),
+            DraftFolderHelper.directChildDraftPaths(entries, "owner/repo", "main", "assets")
+        )
+        assertEquals(
+            emptyList<String>(),
+            DraftFolderHelper.directChildDraftPaths(entries, "owner/repo", "main", "docs")
+        )
     }
 }
