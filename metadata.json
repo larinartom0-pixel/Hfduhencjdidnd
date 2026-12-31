@@ -1,6 +1,6 @@
 {
   "name": "GitForge",
-  "description": "Fast mobile GitHub repository manager, quick code editor, branch switcher, and multi-file uploader ya hochy ydalit original client git haba tomysho on figna :3 ladni shychy",
+  "description": "Fast mobile GitHub repository manager, quick code editor, branch switcher, and multi-file uploader.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
