@@ -28,9 +28,12 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DriveFolderUpload
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +74,8 @@ import com.example.data.remote.GitHubBranch
 import com.example.data.remote.GitHubCommitEntry
 import com.example.data.remote.GitHubRepo
 import com.example.data.repository.PickedUploadFile
+import com.example.data.repository.SkipReason
+import com.example.data.repository.SkippedUploadFile
 import com.example.data.repository.UploadArchiveHelper
 import com.example.data.repository.UploadSourceType
 import com.example.ui.components.FileTypeBadgeIcon
@@ -219,6 +224,7 @@ fun UploadFilesSheet(
     isScanning: Boolean,
     includeRootFolder: Boolean,
     skippedCount: Int,
+    skippedFiles: List<SkippedUploadFile>,
     isUploading: Boolean,
     uploadProgressIndex: Int,
     uploadTotal: Int,
@@ -229,11 +235,17 @@ fun UploadFilesSheet(
     onToggleIncludeRootFolder: (Boolean) -> Unit,
     onRemoveFile: (String) -> Unit,
     onClearQueue: () -> Unit,
+    onClearSkipped: () -> Unit,
+    onCopySkippedFeedback: () -> Unit,
     onStartUpload: (commitMessage: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val gitColors = LocalGitForgeColors.current
+    val clipboard = LocalClipboardManager.current
     var commitMessage by rememberSaveable { mutableStateOf("Upload files via GitForge") }
+    var showSkippedDetails by rememberSaveable(skippedCount) {
+        mutableStateOf(skippedFiles.size in 1..5)
+    }
 
     // Zero-permission SAF pickers
     val multiFilePicker = rememberLauncherForActivityResult(
@@ -441,12 +453,24 @@ fun UploadFilesSheet(
                 }
 
                 if (skippedCount > 0) {
-                    Text(
-                        text = stringResource(R.string.upload_skipped_hint, skippedCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = gitColors.branchAmber
+                    SkippedFilesCard(
+                        skippedCount = skippedCount,
+                        skippedFiles = skippedFiles,
+                        expanded = showSkippedDetails,
+                        showDismiss = false,
+                        onToggleExpanded = { showSkippedDetails = !showSkippedDetails },
+                        onCopyList = {
+                            val text = skippedFiles.joinToString("\n") { entry ->
+                                val reason = skipReasonLabel(entry.reason)
+                                val sizePart = if (entry.sizeBytes > 0) " (${formatFileSize(entry.sizeBytes)})" else ""
+                                "${entry.path}$sizePart — $reason"
+                            }
+                            clipboard.setText(AnnotatedString(text))
+                            onCopySkippedFeedback()
+                        },
+                        onDismiss = onClearSkipped
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 LazyColumn(
@@ -513,6 +537,25 @@ fun UploadFilesSheet(
                         }
                     }
                 }
+            } else if (skippedCount > 0) {
+                Spacer(Modifier.height(12.dp))
+                SkippedFilesCard(
+                    skippedCount = skippedCount,
+                    skippedFiles = skippedFiles,
+                    expanded = showSkippedDetails,
+                    showDismiss = !busy,
+                    onToggleExpanded = { showSkippedDetails = !showSkippedDetails },
+                    onCopyList = {
+                        val text = skippedFiles.joinToString("\n") { entry ->
+                            val reason = skipReasonLabel(entry.reason)
+                            val sizePart = if (entry.sizeBytes > 0) " (${formatFileSize(entry.sizeBytes)})" else ""
+                            "${entry.path}$sizePart — $reason"
+                        }
+                        clipboard.setText(AnnotatedString(text))
+                        onCopySkippedFeedback()
+                    },
+                    onDismiss = onClearSkipped
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -566,6 +609,175 @@ fun UploadFilesSheet(
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "start_upload_button"
             )
+        }
+    }
+}
+
+private fun skipReasonLabel(reason: SkipReason): String = when (reason) {
+    SkipReason.IGNORED_METADATA -> "Службовий файл або папка"
+    SkipReason.TOO_LARGE -> "Перевищує ліміт 25 МБ"
+    SkipReason.BATCH_LIMIT -> "Перевищено ліміт пакета (250 файлів)"
+    SkipReason.UNSAFE_PATH -> "Небезпечний або некоректний шлях"
+    SkipReason.UNREADABLE -> "Не вдалося прочитати файл"
+}
+
+@Composable
+private fun SkippedFilesCard(
+    skippedCount: Int,
+    skippedFiles: List<SkippedUploadFile>,
+    expanded: Boolean,
+    showDismiss: Boolean,
+    onToggleExpanded: () -> Unit,
+    onCopyList: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val gitColors = LocalGitForgeColors.current
+    val remaining = (skippedCount - skippedFiles.size).coerceAtLeast(0)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = gitColors.branchAmber.copy(alpha = 0.1f),
+        border = BorderStroke(1.dp, gitColors.branchAmber.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("skipped_files_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                onClick = { if (skippedFiles.isNotEmpty()) onToggleExpanded() },
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("toggle_skipped_files_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = gitColors.branchAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.upload_skipped_hint, skippedCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = gitColors.branchAmber
+                        )
+                        if (skippedFiles.isNotEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    if (expanded) R.string.upload_skipped_hide_details
+                                    else R.string.upload_skipped_show_details
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (skippedFiles.isNotEmpty()) {
+                        IconButton(
+                            onClick = onCopyList,
+                            modifier = Modifier.testTag("copy_skipped_files_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = stringResource(R.string.upload_skipped_copy),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = gitColors.branchAmber,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(22.dp)
+                        )
+                    } else if (showDismiss) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("clear_skipped_files_button")
+                        ) {
+                            Text(stringResource(R.string.upload_skip_clear))
+                        }
+                    }
+                }
+            }
+
+            if (expanded && skippedFiles.isNotEmpty()) {
+                HorizontalDivider(color = gitColors.branchAmber.copy(alpha = 0.28f))
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 170.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("skipped_files_list")
+                ) {
+                    items(
+                        items = skippedFiles,
+                        key = { "${it.reason.name}:${it.path}" }
+                    ) { skipped ->
+                        val reasonText = when (skipped.reason) {
+                            SkipReason.IGNORED_METADATA -> stringResource(R.string.upload_skip_reason_ignored)
+                            SkipReason.TOO_LARGE -> stringResource(R.string.upload_skip_reason_too_large)
+                            SkipReason.BATCH_LIMIT -> stringResource(R.string.upload_skip_reason_batch_limit)
+                            SkipReason.UNSAFE_PATH -> stringResource(R.string.upload_skip_reason_unsafe)
+                            SkipReason.UNREADABLE -> stringResource(R.string.upload_skip_reason_unreadable)
+                        }
+                        val metaText = if (skipped.sizeBytes > 0) {
+                            "$reasonText • ${formatFileSize(skipped.sizeBytes)}"
+                        } else {
+                            reasonText
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = skipped.path,
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = metaText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (remaining > 0) {
+                        item(key = "skipped_more") {
+                            Text(
+                                text = stringResource(R.string.upload_skipped_more, remaining),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = gitColors.branchAmber,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                if (showDismiss) {
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                    ) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("clear_skipped_files_button")
+                        ) {
+                            Text(stringResource(R.string.upload_skip_clear))
+                        }
+                    }
+                }
+            }
         }
     }
 }

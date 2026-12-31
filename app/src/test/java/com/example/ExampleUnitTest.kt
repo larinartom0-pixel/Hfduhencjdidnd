@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.local.DraftFolderHelper
+import com.example.data.repository.SkipReason
 import com.example.data.repository.UploadArchiveHelper
 import com.example.ui.GitForgeViewModel
 import org.junit.Assert.assertEquals
@@ -34,6 +35,26 @@ class ExampleUnitTest {
         assertNull(UploadArchiveHelper.sanitizeRelativePath("__MACOSX/._file.txt"))
         assertNull(UploadArchiveHelper.sanitizeRelativePath("repo/.git/HEAD"))
         assertNull(UploadArchiveHelper.sanitizeRelativePath("folder/.DS_Store"))
+    }
+
+    @Test
+    fun classifyRelativePath_reportsExpectedSkipReasons() {
+        assertEquals(
+            "src/App.kt" to null,
+            UploadArchiveHelper.classifyRelativePath("src/App.kt")
+        )
+        assertEquals(
+            null to SkipReason.UNSAFE_PATH,
+            UploadArchiveHelper.classifyRelativePath("../secret.txt")
+        )
+        assertEquals(
+            null to SkipReason.IGNORED_METADATA,
+            UploadArchiveHelper.classifyRelativePath("repo/.git/config")
+        )
+        assertEquals(
+            null to SkipReason.IGNORED_METADATA,
+            UploadArchiveHelper.classifyRelativePath("folder/.DS_Store")
+        )
     }
 
     @Test

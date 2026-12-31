@@ -16,6 +16,8 @@ import com.example.data.remote.GitHubUser
 import com.example.data.repository.BatchUploadItem
 import com.example.data.repository.GitHubRepository
 import com.example.data.repository.PickedUploadFile
+import com.example.data.repository.SkipReason
+import com.example.data.repository.SkippedUploadFile
 import com.example.data.repository.UploadArchiveHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +128,7 @@ data class GitForgeUiState(
     val isScanningUpload: Boolean = false,
     val includeUploadRootFolder: Boolean = true,
     val uploadSkippedCount: Int = 0,
+    val uploadSkippedFiles: List<SkippedUploadFile> = emptyList(),
     val isUploading: Boolean = false,
     val uploadProgressIndex: Int = 0,
     val uploadTotal: Int = 0,
@@ -1071,16 +1074,41 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
         val context = getApplication<Application>().applicationContext
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningUpload = true) }
-            val picked = uris.mapNotNull { uri ->
-                runCatching { repository.readUriMetadata(context, uri) }.getOrNull()
+            val picked = mutableListOf<PickedUploadFile>()
+            val newSkipped = mutableListOf<SkippedUploadFile>()
+            uris.forEach { uri ->
+                val meta = runCatching { repository.readUriMetadata(context, uri) }.getOrNull()
+                if (meta == null) {
+                    val fallbackName = uri.lastPathSegment?.substringAfterLast('/') ?: uri.toString()
+                    newSkipped.add(SkippedUploadFile(fallbackName, SkipReason.UNREADABLE))
+                } else if (meta.sizeBytes > UploadArchiveHelper.MAX_SINGLE_FILE_BYTES) {
+                    newSkipped.add(
+                        SkippedUploadFile(meta.fileName, SkipReason.TOO_LARGE, meta.sizeBytes)
+                    )
+                } else {
+                    picked.add(meta)
+                }
             }
             _uiState.update { state ->
                 val existingIds = state.uploadQueue.map { it.id }.toSet()
-                val merged = (state.uploadQueue + picked.filter { it.id !in existingIds })
-                    .take(UploadArchiveHelper.MAX_BATCH_FILES)
+                val uniqueNew = picked.filter { it.id !in existingIds }
+                val remainingSlots = (UploadArchiveHelper.MAX_BATCH_FILES - state.uploadQueue.size).coerceAtLeast(0)
+                val accepted = uniqueNew.take(remainingSlots)
+                val overflow = uniqueNew.drop(remainingSlots).map {
+                    SkippedUploadFile(it.rawRelativePath, SkipReason.BATCH_LIMIT, it.sizeBytes)
+                }
+                val batchSkipped = newSkipped + overflow
+                val mergedSkipped = (state.uploadSkippedFiles + batchSkipped)
+                    .distinctBy { it.path to it.reason }
+                    .take(UploadArchiveHelper.MAX_SKIPPED_DETAILS)
                 state.copy(
                     isScanningUpload = false,
-                    uploadQueue = merged
+                    uploadQueue = state.uploadQueue + accepted,
+                    uploadSkippedFiles = mergedSkipped,
+                    uploadSkippedCount = state.uploadSkippedCount + batchSkipped.size,
+                    snackbarMessage = if (batchSkipped.isNotEmpty()) {
+                        "Додано: ${accepted.size}, не додано: ${batchSkipped.size}"
+                    } else null
                 )
             }
         }
@@ -1094,23 +1122,41 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                 UploadArchiveHelper.scanDocumentTree(context, treeUri)
             }.onSuccess { result ->
                 if (result.files.isEmpty()) {
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val mergedSkipped = (state.uploadSkippedFiles + result.skippedFiles)
+                            .distinctBy { it.path to it.reason }
+                            .take(UploadArchiveHelper.MAX_SKIPPED_DETAILS)
+                        state.copy(
                             isScanningUpload = false,
-                            errorMessage = "У вибраній папці немає доступних файлів"
+                            uploadSkippedFiles = mergedSkipped,
+                            uploadSkippedCount = state.uploadSkippedCount + result.skippedCount,
+                            errorMessage = if (result.skippedCount > 0) {
+                                "Не вдалося додати файли (${result.skippedCount}). Перегляньте список нижче."
+                            } else {
+                                "У вибраній папці немає доступних файлів"
+                            }
                         )
                     }
                 } else {
                     _uiState.update { state ->
                         val existingIds = state.uploadQueue.map { it.id }.toSet()
-                        val merged = (state.uploadQueue + result.files.filter { it.id !in existingIds })
-                            .take(UploadArchiveHelper.MAX_BATCH_FILES)
+                        val uniqueNew = result.files.filter { it.id !in existingIds }
+                        val remainingSlots = (UploadArchiveHelper.MAX_BATCH_FILES - state.uploadQueue.size).coerceAtLeast(0)
+                        val accepted = uniqueNew.take(remainingSlots)
+                        val overflow = uniqueNew.drop(remainingSlots).map {
+                            SkippedUploadFile(it.rawRelativePath, SkipReason.BATCH_LIMIT, it.sizeBytes)
+                        }
+                        val totalNewSkippedCount = result.skippedCount + overflow.size
+                        val mergedSkipped = (state.uploadSkippedFiles + result.skippedFiles + overflow)
+                            .distinctBy { it.path to it.reason }
+                            .take(UploadArchiveHelper.MAX_SKIPPED_DETAILS)
                         state.copy(
                             isScanningUpload = false,
-                            uploadQueue = merged,
-                            uploadSkippedCount = state.uploadSkippedCount + result.skippedCount,
-                            snackbarMessage = "Додано файлів із папки: ${result.files.size}" +
-                                if (result.skippedCount > 0) " (пропущено: ${result.skippedCount})" else ""
+                            uploadQueue = state.uploadQueue + accepted,
+                            uploadSkippedFiles = mergedSkipped,
+                            uploadSkippedCount = state.uploadSkippedCount + totalNewSkippedCount,
+                            snackbarMessage = "Додано файлів із папки: ${accepted.size}" +
+                                if (totalNewSkippedCount > 0) " (пропущено: $totalNewSkippedCount)" else ""
                         )
                     }
                 }
@@ -1133,22 +1179,43 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                 UploadArchiveHelper.extractZipToQueue(context, zipUri)
             }.onSuccess { result ->
                 if (result.files.isEmpty()) {
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val mergedSkipped = (state.uploadSkippedFiles + result.skippedFiles)
+                            .distinctBy { it.path to it.reason }
+                            .take(UploadArchiveHelper.MAX_SKIPPED_DETAILS)
+                        state.copy(
                             isScanningUpload = false,
-                            errorMessage = "У ZIP-архіві не знайдено файлів для завантаження"
+                            uploadSkippedFiles = mergedSkipped,
+                            uploadSkippedCount = state.uploadSkippedCount + result.skippedCount,
+                            errorMessage = if (result.skippedCount > 0) {
+                                "Не вдалося додати файли із ZIP (${result.skippedCount}). Перегляньте список нижче."
+                            } else {
+                                "У ZIP-архіві не знайдено файлів для завантаження"
+                            }
                         )
                     }
                 } else {
                     _uiState.update { state ->
-                        val merged = (state.uploadQueue + result.files)
-                            .take(UploadArchiveHelper.MAX_BATCH_FILES)
+                        val remainingSlots = (UploadArchiveHelper.MAX_BATCH_FILES - state.uploadQueue.size).coerceAtLeast(0)
+                        val accepted = result.files.take(remainingSlots)
+                        val overflowFiles = result.files.drop(remainingSlots)
+                        if (overflowFiles.isNotEmpty()) {
+                            UploadArchiveHelper.cleanupTempFiles(overflowFiles)
+                        }
+                        val overflow = overflowFiles.map {
+                            SkippedUploadFile(it.rawRelativePath, SkipReason.BATCH_LIMIT, it.sizeBytes)
+                        }
+                        val totalNewSkippedCount = result.skippedCount + overflow.size
+                        val mergedSkipped = (state.uploadSkippedFiles + result.skippedFiles + overflow)
+                            .distinctBy { it.path to it.reason }
+                            .take(UploadArchiveHelper.MAX_SKIPPED_DETAILS)
                         state.copy(
                             isScanningUpload = false,
-                            uploadQueue = merged,
-                            uploadSkippedCount = state.uploadSkippedCount + result.skippedCount,
-                            snackbarMessage = "Розпаковано файлів із ZIP: ${result.files.size}" +
-                                if (result.skippedCount > 0) " (пропущено: ${result.skippedCount})" else ""
+                            uploadQueue = state.uploadQueue + accepted,
+                            uploadSkippedFiles = mergedSkipped,
+                            uploadSkippedCount = state.uploadSkippedCount + totalNewSkippedCount,
+                            snackbarMessage = "Розпаковано файлів із ZIP: ${accepted.size}" +
+                                if (totalNewSkippedCount > 0) " (пропущено: $totalNewSkippedCount)" else ""
                         )
                     }
                 }
@@ -1176,7 +1243,17 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
             val nextQueue = state.uploadQueue.filterNot { it.id == fileId }
             state.copy(
                 uploadQueue = nextQueue,
-                uploadSkippedCount = if (nextQueue.isEmpty()) 0 else state.uploadSkippedCount
+                uploadSkippedCount = if (nextQueue.isEmpty()) 0 else state.uploadSkippedCount,
+                uploadSkippedFiles = if (nextQueue.isEmpty()) emptyList() else state.uploadSkippedFiles
+            )
+        }
+    }
+
+    fun clearUploadSkipped() {
+        _uiState.update {
+            it.copy(
+                uploadSkippedCount = 0,
+                uploadSkippedFiles = emptyList()
             )
         }
     }
@@ -1190,6 +1267,7 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 uploadQueue = emptyList(),
                 uploadSkippedCount = 0,
+                uploadSkippedFiles = emptyList(),
                 uploadCurrentFileName = ""
             )
         }
@@ -1265,6 +1343,7 @@ class GitForgeViewModel(application: Application) : AndroidViewModel(application
                         uploadCurrentFileName = "",
                         uploadQueue = emptyList(),
                         uploadSkippedCount = 0,
+                        uploadSkippedFiles = emptyList(),
                         snackbarMessage = "Закомічено файлів: $count"
                     )
                 }

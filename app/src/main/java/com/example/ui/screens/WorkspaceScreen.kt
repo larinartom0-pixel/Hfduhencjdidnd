@@ -82,6 +82,7 @@ import com.example.data.remote.GitHubIssue
 import com.example.data.remote.GitHubRelease
 import com.example.data.remote.GitHubRepo
 import com.example.data.repository.PickedUploadFile
+import com.example.data.repository.SkippedUploadFile
 import com.example.ui.components.FileTypeBadgeIcon
 import com.example.ui.components.QuickActionTile
 import com.example.ui.components.TactileActionButton
@@ -123,6 +124,7 @@ fun WorkspaceScreen(
     isScanningUpload: Boolean,
     includeUploadRootFolder: Boolean,
     uploadSkippedCount: Int,
+    uploadSkippedFiles: List<SkippedUploadFile>,
     isUploading: Boolean,
     uploadProgressIndex: Int,
     uploadTotal: Int,
@@ -158,6 +160,8 @@ fun WorkspaceScreen(
     onToggleIncludeRootFolder: (Boolean) -> Unit,
     onRemoveUploadFile: (String) -> Unit,
     onClearUploadQueue: () -> Unit,
+    onClearUploadSkipped: () -> Unit,
+    onCopySkippedFeedback: () -> Unit,
     onStartUpload: (String, () -> Unit) -> Unit,
     onUpdateRepoSettings: (String, Boolean, () -> Unit) -> Unit,
     onDeleteRepo: () -> Unit,
@@ -679,6 +683,7 @@ fun WorkspaceScreen(
             isScanning = isScanningUpload,
             includeRootFolder = includeUploadRootFolder,
             skippedCount = uploadSkippedCount,
+            skippedFiles = uploadSkippedFiles,
             isUploading = isUploading,
             uploadProgressIndex = uploadProgressIndex,
             uploadTotal = uploadTotal,
@@ -689,6 +694,8 @@ fun WorkspaceScreen(
             onToggleIncludeRootFolder = onToggleIncludeRootFolder,
             onRemoveFile = onRemoveUploadFile,
             onClearQueue = onClearUploadQueue,
+            onClearSkipped = onClearUploadSkipped,
+            onCopySkippedFeedback = onCopySkippedFeedback,
             onStartUpload = { msg ->
                 onStartUpload(msg) {
                     showUploadSheet = false

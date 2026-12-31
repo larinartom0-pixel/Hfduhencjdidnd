@@ -59,7 +59,18 @@
     <string name="upload_uploading">Завантаження %1$d з %2$d...</string>
     <string name="upload_selected_count">Обрано файлів: %1$d</string>
     <string name="upload_selected_summary">Файлів: %1$d • Папок: %2$d</string>
-    <string name="upload_skipped_hint">Пропущено службових або завеликих файлів: %1$d</string>
+    <string name="upload_skipped_hint">Не додано файлів: %1$d</string>
+    <string name="upload_skipped_show_details">Показати список</string>
+    <string name="upload_skipped_hide_details">Сховати список</string>
+    <string name="upload_skipped_more">...та ще %1$d файлів</string>
+    <string name="upload_skipped_copy">Скопіювати список</string>
+    <string name="upload_skipped_copied">Список пропущених файлів скопійовано</string>
+    <string name="upload_skip_reason_ignored">Службовий файл або папка</string>
+    <string name="upload_skip_reason_too_large">Перевищує ліміт 25 МБ</string>
+    <string name="upload_skip_reason_batch_limit">Перевищено ліміт пакета (250 файлів)</string>
+    <string name="upload_skip_reason_unsafe">Небезпечний або некоректний шлях</string>
+    <string name="upload_skip_reason_unreadable">Не вдалося прочитати файл</string>
+    <string name="upload_skip_clear">Сховати</string>
 
     <!-- Editor -->
     <string name="editor_commit_push">Коміт і Push</string>

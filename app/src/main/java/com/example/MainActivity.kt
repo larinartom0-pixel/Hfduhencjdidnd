@@ -199,6 +199,7 @@ fun GitForgeApp(
                                 isScanningUpload = state.isScanningUpload,
                                 includeUploadRootFolder = state.includeUploadRootFolder,
                                 uploadSkippedCount = state.uploadSkippedCount,
+                                uploadSkippedFiles = state.uploadSkippedFiles,
                                 isUploading = state.isUploading,
                                 uploadProgressIndex = state.uploadProgressIndex,
                                 uploadTotal = state.uploadTotal,
@@ -246,6 +247,10 @@ fun GitForgeApp(
                                 onToggleIncludeRootFolder = viewModel::setIncludeUploadRootFolder,
                                 onRemoveUploadFile = viewModel::removeFileFromUploadQueue,
                                 onClearUploadQueue = viewModel::clearUploadQueue,
+                                onClearUploadSkipped = viewModel::clearUploadSkipped,
+                                onCopySkippedFeedback = {
+                                    viewModel.showSnackbar("Список пропущених файлів скопійовано")
+                                },
                                 onStartUpload = viewModel::uploadQueuedFiles,
                                 onUpdateRepoSettings = viewModel::updateActiveRepoDetails,
                                 onDeleteRepo = {
